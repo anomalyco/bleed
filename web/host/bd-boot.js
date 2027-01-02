@@ -2135,6 +2135,16 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
   on(win, "focus", () => sendExt({ op: "win.focus" }));
   on(win, "blur", () => { if (ownClip) ownClip.fresh = false; });
   on(win, "hashchange", () => sendExt({ op: "hash.change", hash: location.hash || "", ...roomBinding() }));
+  // Linux browsers paste the selected text when the middle button is released. That button
+  // pans the canvas, so drop the paste it triggers. Form fields keep their native behavior.
+  let midUpAt = -Infinity;
+  on(win, "pointerup", (e) => { midUpAt = e.button === 1 ? performance.now() : -Infinity; }, true);
+  for (const t of ["pointerdown", "keydown"]) on(win, t, () => { midUpAt = -Infinity; }, true);
+  on(win, "paste", (e) => {
+    if (performance.now() - midUpAt < 500 && (text.isTextEditFocused() || !isEditable(e.target))) {
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
   on(win, "paste", (e) => {
     const cd = !text.isTextEditFocused() && !isEditable(e.target) && e.clipboardData;
     if (!cd) return;
