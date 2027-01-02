@@ -1519,7 +1519,7 @@ priv fn vo_free_span(a: App) -> (f64, f64) {
     let full = a.ui_chrome is .Full
     let peek = a.ui_chrome is .Minimized && !a.selection.is_empty()
     let inset = if a.floating_panels { 12.0 } else { 0.0 }
-    let left = if full { inset + 58.0 + a.left_w } else { 0.0 }
+    let left = if full { inset + UP_RAIL_W + 2.0 + a.left_w } else { 0.0 }
     let docked = !(a.rail is .Variables) && (full || peek)
     let right = if docked { win_w - a.right_w - (if peek { 12.0 } else { inset }) } else { win_w }
     (left, right)

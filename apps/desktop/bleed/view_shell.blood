@@ -2268,12 +2268,12 @@ test "shell: Full at 1440 by 900 and 1280 by 800 lands on the shared numbers" {
     let env = commands.ShellEnv { traffic_lights: true }
     let a = vs_work(.Photo, .Full, 1440.0, 900.0, env).ins
     assert a.cols == 1u32 && a.strip_docked && a.options_docked && a.pstrip
-    assert a.options_x == 298.0 && a.options_y == 0.0 && a.options_w == 860.0 && a.options_h == 37.0
-    assert a.strip_x == 298.0 && a.strip_y == 37.0 && a.strip_w == 41.0 && a.strip_h == 863.0
-    assert a.left == 339.0 && a.top == 37.0 && a.stage_w == 819.0 && a.stage_h == 863.0
+    assert a.options_x == 310.0 && a.options_y == 0.0 && a.options_w == 848.0 && a.options_h == 37.0
+    assert a.strip_x == 310.0 && a.strip_y == 37.0 && a.strip_w == 41.0 && a.strip_h == 863.0
+    assert a.left == 351.0 && a.top == 37.0 && a.stage_w == 807.0 && a.stage_h == 863.0
     assert a.belt_x == 522.0 && a.belt_y == 840.0 && a.belt_w == 397.0 && a.pstrip_x == 1158.0
     let b = vs_work(.Photo, .Full, 1280.0, 800.0, env).ins
-    assert b.cols == 2u32 && b.left == 371.0 && b.stage_w == 627.0 && b.stage_h == 763.0
+    assert b.cols == 2u32 && b.left == 383.0 && b.stage_w == 615.0 && b.stage_h == 763.0
     assert b.belt_x == 442.0 && b.pstrip_x == 998.0
     // The menu line on Windows and Linux moves everything down by its own height.
     let c = vs_work(.Photo, .Full, 1440.0, 900.0, commands.ShellEnv { menu_bar: true }).ins
@@ -2283,8 +2283,8 @@ test "shell: Full at 1440 by 900 and 1280 by 800 lands on the shared numbers" {
 test "shell: a window too small for the web's docks narrows the stage and nothing else" {
     let env = commands.ShellEnv { traffic_lights: true }
     let k = vs_work(.Design, .Essentials, 860.0, 600.0, env)
-    assert k.ins.left_on && k.ins.right_on && k.ins.left == 298.0
-    assert k.ins.right_x == 860.0 - 241.0 && k.ins.stage_w == 860.0 - 298.0 - 241.0
+    assert k.ins.left_on && k.ins.right_on && k.ins.left == 310.0
+    assert k.ins.right_x == 860.0 - 241.0 && k.ins.stage_w == 860.0 - 310.0 - 241.0
     let mid = k.ins.belt_x + k.ins.belt_w * 0.5
     assert std.f64.abs(mid - (k.ins.left + k.ins.stage_w * 0.5)) <= 1.0
 }

@@ -1223,7 +1223,7 @@ test "editor.ws geometry is the shared one, and Essentials adds nothing" {
     let a = ws_t_app(.Design, .Essentials, 1440.0)
     assert !ws_custom(a) && ws_belt_plain(a)
     let s = ws_insets(a)
-    assert s.left == a.left_w + 56.0 + 1.0 || s.left > a.left_w
+    assert s.left == a.left_w + UP_RAIL_W + 2.0
     assert !s.strip_visible && s.menubar_h == 0.0 && s.top == 0.0
     let f = ws_t_app(.Photo, .Full, 1440.0)
     assert ws_custom(f)

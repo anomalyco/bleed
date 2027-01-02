@@ -7,7 +7,8 @@ namespace commands
 // Shared shell geometry tokens (11 §2.1, 12 §1.2, §1.9, 00-MASTER-PLAN §1.9)
 // ============================================================================
 
-pub const RAIL_W: f64 = 56.0
+/// Wide enough for "Feedback" at 11 px with room on both sides.
+pub const RAIL_W: f64 = 68.0
 pub const HAIRLINE_W: f64 = 1.0
 pub const PANEL_MIN_W: f64 = 240.0
 pub const PANEL_MAX_W: f64 = 500.0
@@ -1703,26 +1704,26 @@ test "commands.layout shell_insets @ 1440, 1280, 1024, 900, 640, traffic lights,
 
     // 1440 x 900 (11 §2.3).
     let e14 = shell_insets(pe, 1440.0, 900.0)
-    assert e14.left == 298.0 && e14.top == 0.0 && e14.right == 241.0
-    assert e14.stage_w == 901.0 && e14.stage_h == 900.0 && e14.right_x == 1199.0
+    assert e14.left == 310.0 && e14.top == 0.0 && e14.right == 241.0
+    assert e14.stage_w == 889.0 && e14.stage_h == 900.0 && e14.right_x == 1199.0
     assert e14.belt_x == 412.0 && e14.belt_y == 840.0 && e14.belt_w == 616.0 && e14.belt_h == 48.0
     assert e14.belt_mode_cells == 5u32 && !e14.options_docked && !e14.pstrip && e14.cols == 0u32
 
     let f14 = shell_insets(pf, 1440.0, 900.0)
     assert f14.cols == 1u32 && f14.strip_docked
-    assert f14.dock_right == 298.0
-    assert f14.options_docked && f14.options_x == 298.0 && f14.options_y == 0.0 && f14.options_w == 860.0 && f14.options_h == 37.0
-    assert f14.strip_x == 298.0 && f14.strip_y == 37.0 && f14.strip_w == 41.0 && f14.strip_h == 863.0
+    assert f14.dock_right == 310.0
+    assert f14.options_docked && f14.options_x == 310.0 && f14.options_y == 0.0 && f14.options_w == 848.0 && f14.options_h == 37.0
+    assert f14.strip_x == 310.0 && f14.strip_y == 37.0 && f14.strip_w == 41.0 && f14.strip_h == 863.0
     assert f14.pstrip && f14.pstrip_x == 1158.0 && f14.pstrip_w == 41.0
-    assert f14.left == 339.0 && f14.top == 37.0 && f14.stage_w == 819.0 && f14.stage_h == 863.0
+    assert f14.left == 351.0 && f14.top == 37.0 && f14.stage_w == 807.0 && f14.stage_h == 863.0
     assert f14.belt_x == 522.0 && f14.belt_y == 840.0 && f14.belt_w == 397.0
 
     let f14_2 = shell_insets(pf2, 1440.0, 900.0)
-    assert f14_2.cols == 2u32 && f14_2.left == 371.0 && f14_2.stage_w == 787.0 && f14_2.stage_h == 863.0
+    assert f14_2.cols == 2u32 && f14_2.left == 383.0 && f14_2.stage_w == 775.0 && f14_2.stage_h == 863.0
 
     // Vector Full (25 slots) picks 2 columns at 1440 x 900.
     let v14 = shell_insets(vf, 1440.0, 900.0)
-    assert v14.cols == 2u32 && v14.left == 371.0 && v14.stage_w == 787.0
+    assert v14.cols == 2u32 && v14.left == 383.0 && v14.stage_w == 775.0
 
     // 24 px Auto-column hysteresis: 850 + 24 = 874 > 863, so prev_cols=2 stays 2 at 900, returns to 1 at 920.
     assert shell_insets_with(pf, 1440.0, 900.0, ShellEnv { prev_cols: 2u32 }).cols == 2u32
@@ -1730,21 +1731,21 @@ test "commands.layout shell_insets @ 1440, 1280, 1024, 900, 640, traffic lights,
 
     // 1280 x 800 (11 §2.4).
     let e12 = shell_insets(pe, 1280.0, 800.0)
-    assert e12.left == 298.0 && e12.stage_w == 741.0 && e12.stage_h == 800.0 && e12.right_x == 1039.0
+    assert e12.left == 310.0 && e12.stage_w == 729.0 && e12.stage_h == 800.0 && e12.right_x == 1039.0
     assert e12.belt_x == 332.0 && e12.belt_w == 616.0 && e12.belt_y == 740.0
 
     let f12_1 = shell_insets(pf1, 1280.0, 800.0)
-    assert f12_1.left == 339.0 && f12_1.stage_w == 659.0 && f12_1.stage_h == 763.0
-    assert f12_1.options_x == 298.0 && f12_1.options_w == 700.0 && f12_1.pstrip_x == 998.0
+    assert f12_1.left == 351.0 && f12_1.stage_w == 647.0 && f12_1.stage_h == 763.0
+    assert f12_1.options_x == 310.0 && f12_1.options_w == 688.0 && f12_1.pstrip_x == 998.0
     assert f12_1.belt_x == 442.0 && f12_1.belt_w == 397.0
 
     let f12 = shell_insets(pf, 1280.0, 800.0)
-    assert f12.cols == 2u32 && f12.left == 371.0 && f12.stage_w == 627.0 && f12.stage_h == 763.0
+    assert f12.cols == 2u32 && f12.left == 383.0 && f12.stage_w == 615.0 && f12.stage_h == 763.0
     assert f12.belt_x == 442.0 && f12.belt_w == 397.0 && f12.pstrip_x == 998.0
 
-    // 1024 x 768 give-way ladder (11 §2.5): floating 1-col strip, no panel strip, 485 stage.
+    // 1024 x 768 give-way ladder (11 §2.5): floating 1-col strip, no panel strip, 473 stage.
     let f10 = shell_insets(pf, 1024.0, 768.0)
-    assert !f10.pstrip && f10.cols == 1u32 && !f10.strip_docked && f10.strip_visible && f10.stage_w == 485.0
+    assert !f10.pstrip && f10.cols == 1u32 && !f10.strip_docked && f10.strip_visible && f10.stage_w == 473.0
     let e10 = shell_insets(pe, 1024.0, 768.0)
     assert e10.belt_compact && e10.belt_w == 453.0
 
@@ -1766,10 +1767,10 @@ test "commands.layout shell_insets @ 1440, 1280, 1024, 900, 640, traffic lights,
     let mf = shell_insets_with(pf, 1440.0, 900.0, ShellEnv { menu_bar: true })
     assert mf.menubar_h == 28.0 && mf.options_y == 28.0 && mf.top == 65.0 && mf.stage_h == 835.0
 
-    // macOS traffic lights (ignores in-window menu bar; keeps dock_right at 298).
+    // macOS traffic lights (ignores in-window menu bar; keeps dock_right at 310).
     let mac = shell_insets_with(pf, 1440.0, 900.0, ShellEnv { traffic_lights: true, menu_bar: true })
     assert mac.menubar_h == 0.0 && mac.title_strip_h == 28.0 && mac.left_dock_top_pad == 28.0
-    assert mac.dock_right == 298.0 && mac.options_docked && mac.options_x == 298.0 && mac.topbar_left_inset == 88.0
+    assert mac.dock_right == 310.0 && mac.options_docked && mac.options_x == 310.0 && mac.topbar_left_inset == 88.0
     let mac_fl = shell_insets_with(pf, 1440.0, 900.0, ShellEnv { traffic_lights: true, floating_panels: true })
     assert !mac_fl.options_docked && mac_fl.options_y == 36.0 && mac_fl.strip_y == 36.0 && mac_fl.left_dock_y == 36.0
     let mac_min = shell_insets_with(pf, 1440.0, 900.0, ShellEnv { traffic_lights: true, minimized: true })
@@ -1780,7 +1781,7 @@ test "commands.layout shell_insets @ 1440, 1280, 1024, 900, 640, traffic lights,
     // Right-side docked strip.
     let pfr = pf.clone(); pfr.strip = .Right
     let r14 = shell_insets(pfr, 1440.0, 900.0)
-    assert r14.left == 298.0 && r14.strip_x == 1117.0 && r14.stage_w == 819.0
+    assert r14.left == 310.0 && r14.strip_x == 1117.0 && r14.stage_w == 807.0
 
     // Develop: 397 px belt sits exactly 12 px above 104 px filmstrip, reserves content_bottom & traffic lights.
     let dv = default_layout(.Develop, .Essentials)

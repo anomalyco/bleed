@@ -87,32 +87,48 @@ priv fn vl_cell_row(u: DesktopApp, mut v: ui.View<DesktopMsg>, key: str, label: 
 
 priv fn vl_rail(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, strip: f32) {
     let p = u.k.p
+    // The window buttons are wider than the rail, so under them the head joins the file head
+    // and the rail's own surface starts below.
+    let joined = strip > 0.0
     let st = v.style(ui.Style { bg: .Some(p.bg_sunken) })
+    let outer = if joined { v.style(ui.Style {}) } else { st }
     let line = v.style(ui.Style { bg: .Some(p.border) })
-    v.col("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, align: .Center, style: st }) { mut v =>
-        if strip > 0.0 { v.spacer("strip", .Fill, .Fixed { pt: strip }) }
+    v.col("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, align: .Center, style: outer }) { mut v =>
+        if joined { v.spacer("strip", .Fill, .Fixed { pt: strip }) }
         v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: HEAD_H }, align: .Center, justify: .Center }) { mut v =>
             kt_icon_btn(u, mut v, "menu", "brand-mark", "Main menu", .Ed(.OpenMenu(.Main)), w: 32.0, h: 32.0, open: a.menu is .Main)
         }
         kt_divider(u, mut v, "line")
-        v.spacer("gap", .Fill, .Fixed { pt: 7.0 })
-        vl_rail_item(u, mut v, "file", "File", "file", a.rail is .File, false, .Ed(.SetRail(.File)))
-        vl_rail_item(u, mut v, "agents", "Agents", "agents", a.rail is .Agents, vl_agent_live(a), .Ed(.SetRail(.Agents)))
-        vl_rail_item(u, mut v, "assets", "Assets", "assets", a.rail is .Assets, false, .Ed(.SetRail(.Assets)))
-        vl_rail_item(u, mut v, "tools", "Tools", "tools", a.rail is .Tools, false, .Ed(.SetRail(.Tools)))
-        v.spacer("s1", .Fill, .Fixed { pt: 8.0 })
-        v.rect("sep", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 1.0 }, style: line })
-        v.spacer("s2", .Fill, .Fixed { pt: 7.0 })
-        vl_rail_item(u, mut v, "variables", "Variables", "variables", a.rail is .Variables, false, .Ed(.SetRail(.Variables)))
-        v.spacer("push", .Fill, .Fill)
-        if !a.missing_fonts.is_empty() {
-            kt_icon_btn(u, mut v, "fonts", "missing-fonts", vl_count(a.missing_fonts.len(), "missing font", "missing fonts"), .Ed(.OpenModal(.MissingFonts)), w: 32.0, h: 32.0)
-            v.spacer("s3", .Fill, .Fixed { pt: 4.0 })
-        }
-        vl_rail_item(u, mut v, "feedback", "Feedback", "feedback", a.modal is .Feedback, false, .Ed(.OpenModal(.Feedback)))
-        v.spacer("foot", .Fill, .Fixed { pt: 16.0 })
+        v.col("items", ui.Box { w: .Fill, h: .Fill, align: .Center, style: st }) { mut v => vl_rail_items(u, a, mut v) }
     }
-    v.rect("rail-line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
+    if joined {
+        v.col("rail-line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill }) { mut v =>
+            v.spacer("strip", .Fill, .Fixed { pt: strip + HEAD_H })
+            v.rect("l", ui.Box { w: .Fill, h: .Fill, style: line })
+        }
+    } else {
+        v.rect("rail-line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
+    }
+}
+
+priv fn vl_rail_items(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
+    let line = v.style(ui.Style { bg: .Some(u.k.p.border) })
+    v.spacer("gap", .Fill, .Fixed { pt: 7.0 })
+    vl_rail_item(u, mut v, "file", "File", "file", a.rail is .File, false, .Ed(.SetRail(.File)))
+    vl_rail_item(u, mut v, "agents", "Agents", "agents", a.rail is .Agents, vl_agent_live(a), .Ed(.SetRail(.Agents)))
+    vl_rail_item(u, mut v, "assets", "Assets", "assets", a.rail is .Assets, false, .Ed(.SetRail(.Assets)))
+    vl_rail_item(u, mut v, "tools", "Tools", "tools", a.rail is .Tools, false, .Ed(.SetRail(.Tools)))
+    v.spacer("s1", .Fill, .Fixed { pt: 8.0 })
+    v.rect("sep", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 1.0 }, style: line })
+    v.spacer("s2", .Fill, .Fixed { pt: 7.0 })
+    vl_rail_item(u, mut v, "variables", "Variables", "variables", a.rail is .Variables, false, .Ed(.SetRail(.Variables)))
+    v.spacer("push", .Fill, .Fill)
+    if !a.missing_fonts.is_empty() {
+        kt_icon_btn(u, mut v, "fonts", "missing-fonts", vl_count(a.missing_fonts.len(), "missing font", "missing fonts"), .Ed(.OpenModal(.MissingFonts)), w: 32.0, h: 32.0)
+        v.spacer("s3", .Fill, .Fixed { pt: 4.0 })
+    }
+    vl_rail_item(u, mut v, "feedback", "Feedback", "feedback", a.modal is .Feedback, false, .Ed(.OpenModal(.Feedback)))
+    v.spacer("foot", .Fill, .Fixed { pt: 16.0 })
 }
 
 priv fn vl_rail_item(u: DesktopApp, mut v: ui.View<DesktopMsg>, key: str, label: str, icon: str, on: bool, live: bool, move msg: DesktopMsg) {
@@ -132,7 +148,7 @@ priv fn vl_rail_item(u: DesktopApp, mut v: ui.View<DesktopMsg>, key: str, label:
     }
     if live {
         let ring = v.style(ui.Style { bg: .Some(p.bg_sunken), corners: .Circle, pad: ui.Insets.all(2.0) })
-        kt_at(mut v, "live", RAIL_W - 22.0, 4.0) { mut v =>
+        kt_at(mut v, "live", RAIL_W * 0.5 + 6.0, 4.0) { mut v =>
             v.col("ring", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: ring }) { mut v => kt_dot(u, mut v, "d", .Live) }
         }
     }

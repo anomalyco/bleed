@@ -1414,19 +1414,19 @@ test "macOS titlebar double-click hits only empty top strip" {
     app.snap.screen = .Present
     assert !app.titlebar_at(200.0, 14.0, 32.0, none, false)
 
-    // Full workspace: titlebar_at and panel_cursor stop at dock_right (298), not stage_x (339).
+    // Full workspace: titlebar_at and panel_cursor stop at dock_right (310), not stage_x (351).
     let pf = commands.default_layout(.Photo, .Full)
     let pfi = vs_insets(pf, 1440.0, 900.0, commands.ShellEnv { traffic_lights: true })
     app.snap.screen = .Editor
     app.snap.ui_chrome = .Full
     app.snap.floating_panels = false
     app.layout = vs_shell_layout(pf, pfi, 1440.0, 900.0)
-    assert app.layout.dock_right == 298.0 && app.layout.stage_x == 339.0
-    assert app.titlebar_at(291.0, 14.0, 32.0, bare_dock, false)
-    assert !app.titlebar_at(292.0, 14.0, 32.0, bare_dock, false)
-    assert !app.titlebar_at(320.0, 14.0, 32.0, none, false)
-    assert app.panel_cursor(295.0, 200.0, none, none) is .ResizeEW
-    assert app.panel_cursor(336.0, 200.0, none, none) is .Default
+    assert app.layout.dock_right == 310.0 && app.layout.stage_x == 351.0
+    assert app.titlebar_at(303.0, 14.0, 32.0, bare_dock, false)
+    assert !app.titlebar_at(304.0, 14.0, 32.0, bare_dock, false)
+    assert !app.titlebar_at(332.0, 14.0, 32.0, none, false)
+    assert app.panel_cursor(307.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(348.0, 200.0, none, none) is .Default
     assert app.panel_cursor(app.layout.right_x + 2.0, 200.0, none, none) is .ResizeEW
     assert app.panel_cursor(1160.0, 200.0, none, none) is .Default
 

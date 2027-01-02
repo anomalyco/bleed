@@ -21,7 +21,7 @@ pub const S5: f32 = 24.0
 pub const S6: f32 = 32.0
 pub const S7: f32 = 40.0
 
-pub const RAIL_W: f32 = 56.0
+pub const RAIL_W: f32 = 68.0
 pub const LEFT_W: f32 = 240.0
 pub const RIGHT_W: f32 = 240.0
 pub const PANEL_MIN: f32 = 240.0

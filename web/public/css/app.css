@@ -541,8 +541,7 @@
   }
 
   .bd-rail-pill { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--bd-r-md); }
-  /* "Feedback" has to clear both edges of the 56px rail. */
-  .bd-rail-label { margin-top: 2px; font: var(--bd-text-small); letter-spacing: -0.2px; white-space: nowrap; }
+  .bd-rail-label { margin-top: 2px; font: var(--bd-text-small); letter-spacing: var(--bd-text-small-ls); white-space: nowrap; }
   /* The open panel's button is a flat key, like the chosen part of a switch. */
   .bd-rail-item[aria-selected="true"] { color: var(--bd-text); }
   .bd-rail-item[aria-selected="true"] .bd-rail-pill { background: var(--bd-seg-thumb); box-shadow: var(--bd-seg-thumb-ring); color: var(--bd-brand-text); }
@@ -554,7 +553,7 @@
   .bd-rail-dot {
     position: absolute;
     top: 6px;
-    right: 14px;
+    right: calc(var(--bd-rail-w) / 2 - 14px);
     width: 6px;
     height: 6px;
     border-radius: 50%;

@@ -165,7 +165,7 @@ priv const UP_COALESCE_MS: u64 = 400u64
 priv const UP_TOOLTIP_GROUP_MS: u64 = 300u64
 // Must stay aligned with web/public/css/tokens.css and apps/desktop/bleed/tokens.blood;
 // the host also re-syncs the authoritative measured stage rect via `stage.sync`.
-priv const UP_RAIL_W: f64 = 56.0
+priv const UP_RAIL_W: f64 = 68.0
 priv const UP_PANEL_MIN: f64 = 240.0
 priv const UP_PANEL_MAX: f64 = 500.0
 priv const UP_STAGE_MIN: f64 = 480.0
@@ -5642,7 +5642,7 @@ pub fn handle_tooltip_hover(mut a: App, open: bool, text: str, kbd: str, rx: f64
         "belt" | "toolbar" | "bottom" | "top" => .Top,
         "rail" | "left" => .Right,
         "right" | "inspector" => .Left,
-        _ => if ry > a.cam.win_h - 100.0 { .Top } else if rx < 56.0 { .Right } else { .Bottom },
+        _ => if ry > a.cam.win_h - 100.0 { .Top } else if rx < UP_RAIL_W { .Right } else { .Bottom },
     }
     let keys = ks_keys(a, kbd)
     let total_len = text.len() + (if keys.is_empty() { 0u64 } else { keys.len() + 2u64 })
