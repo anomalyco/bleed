@@ -224,6 +224,9 @@ pub fn render_app_html_with_wasm(
     let manifest_href = if wasm_manifest_href.is_empty() { "/wasm/manifest.json" } else { wasm_manifest_href }
     let h = site_head(APP_TITLE, APP_DESC, "$SITE_ORIGIN/app", "$SITE_ORIGIN/og-app.png", APP_OG_ALT)
     h.theme_color = "#18181a"
+    // The editor zooms its own canvas. Without this, iOS Safari zooms the whole page when a
+    // field under 16px takes focus, and pinching over the canvas can't zoom it back out.
+    h.viewport = "width=device-width, initial-scale=1, maximum-scale=1"
     h.stylesheet("/css/tokens.css")
     h.stylesheet("/css/app.css")
     h.stylesheet("/css/photo.css")
@@ -1217,7 +1220,7 @@ test "render_app_html emits the full editor shell" {
 
     assert html.starts_with("<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n")
     assert html.contains("<meta charset=\"utf-8\">")
-    assert html.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    assert html.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1\">")
     assert html.contains("<meta name=\"color-scheme\" content=\"dark light\">")
     assert html.contains("<title>Bleed — Editor</title>")
     assert html.contains("<noscript>") && html.contains("<h1>Bleed</h1>")

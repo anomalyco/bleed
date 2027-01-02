@@ -2030,6 +2030,10 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
       refocusTextAfterOverlay();
     }
   }, true);
+  // iOS Safari still zooms the page for a pinch inside a scrolling panel, and a zoomed page can't
+  // be pinched back out over the canvas. Mac trackpads send these events too and are left alone.
+  const stopPageZoom = (e) => { if (win.navigator.maxTouchPoints > 0) e.preventDefault(); };
+  for (const t of ["gesturestart", "gesturechange"]) on(doc, t, stopPageZoom, { passive: false });
   // Two-finger touch pan & pinch-zoom (routes through bd_wheel; cancels any 1-finger drag cleanly).
   const touches = new Map();
   let pinching = false, prevPinch = null, primaryTouch = null;
