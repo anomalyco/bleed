@@ -133,6 +133,7 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
   if (!root) return null;
   const doc = root.ownerDocument || document, win = doc.defaultView || window;
   const wasmUrl = opts.wasmUrl || root.dataset.wasm || "/editor.wasm";
+  const loader = win.__bdLoad?.url === wasmUrl ? win.__bdLoad : null, modP = loader ? loader.take() : null;
   const wantGl2 = new URLSearchParams(location.search).get("backend") === "webgl2";
   const gpuModP = !wantGl2 && navigator.gpu ? import("./bd-rhi-webgpu.js").then((m) => ({ m, pre: m.probeWebGpu() })).catch(() => null) : null;
   const destroyPre = () => { gpuModP?.then((g) => g?.pre?.then?.((p) => { try { p?.device?.destroy(); } catch {} }).catch(noop)); };
@@ -1894,7 +1895,7 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
   };
   on(root, "pointerdown", (e) => { lastDownX = e.clientX; lastDownY = e.clientY; if (e.target?.closest?.('[aria-label^="Font"]')) void ensureFonts(); }, true);
   try {
-    app = await mountWasm(wasmUrl, root, {
+    app = await mountWasm(modP ? await modP : wasmUrl, root, {
       state: JSON.stringify(init), initialOutCap: 131072, imports: { env }, memoryRef, onExtCmd,
       maxInBytes: LEGACY_MAX_IN_BYTES, maxOutBytes: LEGACY_MAX_OUT_BYTES,
       onError: (err) => {
@@ -1909,9 +1910,11 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
   } catch (err) {
     destroyPre(); cleanups.forEach((fn) => fn()); text.destroy();
     console.error("Bleed WASM boot failed:", err);
-    showFatal(root, "Bleed could not start", err?.message || err);
+    if (loader && err?.net) loader.fail();
+    else showFatal(root, "Bleed could not start", err?.message || err);
     return null;
   }
+  if (loader) loader.finish(); else doc.getElementById("bd-load")?.remove();
   refreshRefs();
 
   const want = wantGl2 ? "webgl2" : (root.querySelector(".bd-app")?.dataset.backend || "webgpu");
@@ -2293,6 +2296,10 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
 }
 
 if (typeof document !== "undefined") {
-  const start = () => { if (document.getElementById("app")) void bootEditor(); };
+  const start = () => {
+    if (!document.getElementById("app")) return;
+    const loader = window.__bdLoad;
+    bootEditor().catch((err) => { loader?.fail(String(err?.message || err)); throw err; });
+  };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true }); else start();
 }

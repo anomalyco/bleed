@@ -500,10 +500,16 @@ export function createStorageShim({
     const locks = typeof navigator !== "undefined" ? navigator.locks : null;
     if (!locks?.request) return ok(true);
     let done = false;
-    locks.request(`bd-peer-${id}`, { mode: "exclusive", ifAvailable: true }, (lock) => {
-      if (!lock) { done = true; return ok(false); }
-      return new Promise((rel) => { releasePeer = () => { releasePeer = null; rel(); }; done = true; ok(true); });
-    }).catch(() => { if (!done) ok(false); });
+    // Startup waits on this. The id is random, so carry on without the lock if it never answers.
+    const late = setTimeout(() => { if (!done) { done = true; ok(true); } }, 3000);
+    const settle = (v) => { done = true; clearTimeout(late); ok(v); };
+    try {
+      locks.request(`bd-peer-${id}`, { mode: "exclusive", ifAvailable: true }, (lock) => {
+        if (done) return;
+        if (!lock) return settle(false);
+        return new Promise((rel) => { releasePeer = () => { releasePeer = null; rel(); }; settle(true); });
+      }).catch(() => { if (!done) settle(false); });
+    } catch { if (!done) settle(false); }
   });
 
   const pathQueue = new Map();

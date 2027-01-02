@@ -3854,3 +3854,36 @@
     .bd-ds-group { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   }
 }
+
+/* ================================================================== startup screen
+   Sits beside #app until the editor mounts. Fast starts finish before it fades in. */
+@layer views {
+  .bd-load { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; background: var(--bd-canvas); }
+  [data-theme="light"] .bd-load { background: var(--bd-bg); }
+  #app:not(:empty) ~ .bd-load { display: none; }
+  @media (scripting: none) { .bd-load { display: none; } }
+
+  .bd-load > .bd-icon { width: 32px; height: 32px; color: var(--bd-brand); }
+  .bd-load > .bd-empty { width: min(100%, 300px); padding: 12px 0 0; }
+  .bd-load-status { display: grid; justify-items: center; gap: 4px; }
+  .bd-load .bd-progress { width: 200px; margin-top: 8px; background: var(--bd-hairline); }
+  .bd-load-pct { min-height: 16px; color: var(--bd-text-2); }
+  /* Keeps its line, so the bar stays put when the hint appears. */
+  .bd-load:is([data-state="loading"], [data-state="slow"]) .bd-load-hint[hidden] { display: block !important; visibility: hidden; }
+  .bd-load:is([data-state="stalled"], [data-state="failed"]) :is(.bd-progress, .bd-load-pct),
+  .bd-load[data-live]:is([data-state="loading"], [data-state="slow"]) .bd-empty-actions { display: none; }
+}
+
+@layer motion {
+  .bd-load { animation: bd-load-in 200ms ease-out 600ms both; }
+  .bd-load:is([data-state="stalled"], [data-state="failed"]) { animation: none; }
+  .bd-load .bd-progress::after { transition: transform 200ms linear; }
+  .bd-load:not([data-known]) .bd-progress::after { width: 30%; animation: bd-sweep 1.1s ease-in-out infinite; transform: none; }
+  /* Without its script, the screen still offers a reload after a long wait. */
+  .bd-load:not([data-live]) .bd-empty-actions { animation: bd-load-late 1ms linear 20s both; }
+  @keyframes bd-load-in { from { opacity: 0; } }
+  @keyframes bd-load-late { from { opacity: 0; visibility: hidden; } }
+  @media (prefers-reduced-motion: reduce) {
+    .bd-load:not([data-known]) .bd-progress::after { width: 100%; animation: bd-pulse 1.2s ease-in-out infinite; }
+  }
+}

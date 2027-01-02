@@ -197,6 +197,16 @@ priv fn versioned_href(url: str, data: [u8]) -> str {
     "$url?v=$short"
 }
 
+/// Startup screen beside `#app`, driven by `web/host/bd-load.js`. CSS hides it once `#app` has content.
+priv fn load_screen_html(wasm_bytes: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("<div id=\"bd-load\" class=\"bd-load\" data-state=\"loading\" data-bytes=\"")
+    out.push_u64(wasm_bytes)
+    out.push_str(r##""><svg class="bd-icon" aria-hidden="true"><use href="#i-brand-mark"/></svg><div class="bd-empty" data-size="lg"><div class="bd-load-status" role="status"><p class="bd-empty-title">Loading Bleed</p><p class="bd-empty-text" hidden></p></div><div class="bd-progress" role="progressbar" aria-label="Loading Bleed" aria-valuemin="0" aria-valuemax="100"></div><p class="bd-load-pct bd-num" aria-hidden="true"></p><p class="bd-empty-text bd-load-hint" hidden>This can take a minute on a slow connection.</p><div class="bd-empty-actions"><a class="bd-btn" data-variant="primary" data-size="lg" href="">Try again</a></div></div></div>
+<script defer src="/host/bd-load.js"></script>
+"##)
+    std.text.from_utf8_lossy(out.view_of())
+}
 /// Renders the complete `app.html` editor shell using `web.Head`, `web.View`, and `web.Document`.
 pub fn render_app_html(sprite_svg: str, favicon_href: str) -> str {
     render_app_html_with_wasm(sprite_svg, favicon_href, "/editor.wasm", "/wasm/manifest.json")
@@ -208,6 +218,7 @@ pub fn render_app_html_with_wasm(
     favicon_href: str,
     wasm_href: str,
     wasm_manifest_href: str = "/wasm/manifest.json",
+    wasm_bytes: u64 = 0u64,
 ) -> str {
     let href = if wasm_href.is_empty() { "/editor.wasm" } else { wasm_href }
     let manifest_href = if wasm_manifest_href.is_empty() { "/wasm/manifest.json" } else { wasm_manifest_href }
@@ -230,6 +241,7 @@ pub fn render_app_html_with_wasm(
         v.data("wasm", href)
         v.data("wasm-manifest", manifest_href)
     }
+    v.raw_html(web.SafeHtml.raw_trusted(load_screen_html(wasm_bytes)))
     v.raw_html(web.SafeHtml.raw_trusted("<noscript><main style=\"max-width:480px;margin:64px auto;padding:0 24px;font-family:system-ui,sans-serif;line-height:1.5\"><h1>Bleed</h1><p>Bleed runs locally in your browser with WebAssembly and WebGPU or WebGL2. Turn on JavaScript to open the editor, read <a href=\"/index.md\">about Bleed</a>, or download the <a href=\"/#download\">desktop app</a>.</p></main></noscript>\n"))
 
     let doc = web.Document.from_view(move h, v)
@@ -945,7 +957,7 @@ pub fn build_site(cfg: BuildConfig) -> BuildSummary needs { std.sys.Fs } fails {
 
     let workers = stage_worker_wasm(flavor, cfg, out_dir)?
 
-    let app_html = render_app_html_with_wasm(sprite_svg, favicon_href, wasm_href, workers.manifest_href)
+    let app_html = render_app_html_with_wasm(sprite_svg, favicon_href, wasm_href, workers.manifest_href, wasm_bytes)
     let webmanifest = render_webmanifest()
     let sw_js = build_service_worker(
         flavor,
@@ -1246,6 +1258,9 @@ test "render_app_html emits the full editor shell" {
     assert develop_css_pos < library_css_pos
     assert sprite_pos < app_pos
     assert app_pos < boot_pos
+    let load_pos = html.find("<script defer src=\"/host/bd-load.js\"></script>") ?? 0u64
+    assert app_pos < load_pos && load_pos < boot_pos
+    assert !html.contains("role=\"alert\"")
 }
 
 test "build_site copies trees, skips .DS_Store, and handles optional wasm" {
@@ -1312,6 +1327,7 @@ test "build_site copies trees, skips .DS_Store, and handles optional wasm" {
         assert sw2.contains("\"$want_href\"") && sw2 != sw1
         assert app2.contains("<link rel=\"preload\" href=\"$want_href\" as=\"fetch\" type=\"application/wasm\" crossorigin>")
         assert app2.contains("<div id=\"app\" data-wasm=\"$want_href\" data-wasm-manifest=\"$empty_manifest_href\"></div>")
+        assert app2.contains("data-bytes=\"4\"")
         assert idx2.contains("<link rel=\"prefetch\" href=\"$want_href\" as=\"fetch\" crossorigin>")
 
         // Optional large model stays out of PRECACHE; editing a host file bumps SW VERSION.
