@@ -71,6 +71,13 @@ priv const STATIC_LARGE_BYTES: u64 = 4_194_304u64
 priv const STATIC_STREAM_CHUNK_BYTES: u64 = 65_536u64
 /// Hard total duration for a single streamed static response (5 min; ~1.2 Mbit/s for 43 MiB).
 priv const STATIC_STREAM_MAX_MS: u64 = 300_000u64
+/// How long a response write may make no progress before the connection is dropped.
+priv const HTTP_WRITE_STALL_MS: u64 = 30_000u64
+/// The same limit behind a trusted reverse proxy. Linux lets the send buffer toward the proxy grow
+/// to about 4 MiB and only reports the socket writable again once roughly a third of it has drained,
+/// so a steady 40 KB/s reader looks stalled for over 30 s. The proxy drops clients that stop reading,
+/// and streamed bodies keep their own total deadline.
+priv const HTTP_WRITE_STALL_PROXIED_MS: u64 = 300_000u64
 /// Maximum concurrent streamed static responses larger than 4 MiB (global and per client IP).
 priv const MAX_CONCURRENT_LARGE_STATIC: u64 = 24u64
 priv const MAX_CONCURRENT_LARGE_STATIC_PER_IP: u64 = 8u64

@@ -1437,6 +1437,10 @@ priv fn apply_worker_csp_outcome(move out: http.Outcome) -> http.Outcome {
     }
 }
 
+priv fn http_write_stall_ms(trust_proxy: bool) -> u64 {
+    if trust_proxy { HTTP_WRITE_STALL_PROXIED_MS } else { HTTP_WRITE_STALL_MS }
+}
+
 priv fn static_busy_response() -> http.Response {
     let r = json_error_response(503u16, "service_unavailable", "Too many concurrent large asset downloads")
     let r = http.Response.with_header(move r, "Retry-After", "2")
@@ -2999,8 +3003,8 @@ pub fn run_server(cfg: ServeConfig) -> u8
         idle_ms: 130_000u64,
         read_progress_ms: 10_000u64,
         // Per-write-progress stall timeout for streamed `Outcome.Pull` responses (paired with
-        // `STATIC_STREAM_MAX_MS` = 300 s total so slow ~2 Mbit/s readers finish and stalled ones drop).
-        write_ms: 30_000u64,
+        // `STATIC_STREAM_MAX_MS` = 300 s total so slow readers finish and stalled ones drop).
+        write_ms: http_write_stall_ms(cfg.trust_proxy),
         linger_ms: 2_000u64,
         linger_max_bytes: 65_536u64,
     }
@@ -3206,6 +3210,8 @@ test "server route table compiles cleanly without conflicts" {
     let up = http.ResponseHead.new(101u16)
     secure_response_head(mut up, true, "", false, false)
     assert up.header("X-Frame-Options") is .None
+
+    assert http_write_stall_ms(false) == 30_000u64 && http_write_stall_ms(true) == STATIC_STREAM_MAX_MS
 
     // Large static stream concurrency cap (24 global, 8 per IP) and clean release.
     provide { std.sys.SystemFs } {
