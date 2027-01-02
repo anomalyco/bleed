@@ -382,24 +382,76 @@ function isLinuxDesktop() {
   return (plat === "Linux" || /Linux/i.test(ua)) && !/Android/i.test(ua);
 }
 
-// Some Linux Chrome + Mesa configurations (e.g. Vulkan WebGPU presented through a GL compositor
-// without --enable-features=Vulkan) silently scramble swapchain tiles across the SharedImage
-// boundary with no WebGPU error. Write a position-unique pattern and verify it via 2D drawImage.
+const within = (p, ms, late) => {
+  let t = 0;
+  return Promise.race([p, new Promise((r) => { t = setTimeout(() => r(late), ms); })]).finally(() => clearTimeout(t));
+};
+
+// Some Linux Chrome configurations can't show a WebGPU canvas. When WebGPU runs on another GPU than
+// the one drawing the window (hybrid laptops), or the shared image's layout disagrees, the canvas
+// texture is invalid or the device is lost, and the canvas stays blank. Others silently scramble
+// swapchain tiles across the SharedImage boundary with no WebGPU error.
+// Returns "" when the canvas works or the check can't tell, else what went wrong.
 async function checkCanvasInterop(device) {
-  if (!isLinuxDesktop() || typeof GPUTextureUsage === "undefined") return true;
+  if (!isLinuxDesktop() || typeof GPUTextureUsage === "undefined") return "";
   const format = navigator.gpu.getPreferredCanvasFormat().replace(/-srgb$/, "");
-  if (format !== "rgba8unorm" && format !== "bgra8unorm") return true;
+  if (format !== "rgba8unorm" && format !== "bgra8unorm") return "";
   const w = 512, h = 256, bgra = format === "bgra8unorm";
+  const TU = GPUTextureUsage;
   const srcCanvas = makeDomCanvas2d(w, h), dstCanvas = makeDomCanvas2d(w, h);
-  let gpuCtx = null, scoped = false;
+  // Only Chromium is known to fail this way; elsewhere an unclear result still keeps WebGPU.
+  const strict = !!navigator.userAgentData || /Chrom(e|ium)\//.test(navigator.userAgent || "");
+  let gpuCtx = null, scoped = 0, rb = null, gone = null, gpuSide = strict;
+  device.lost?.then((info) => { gone = info; }).catch(() => {});
+  const configure = (usage) => {
+    const base = { device, format, usage, alphaMode: "premultiplied" };
+    return safe(() => { gpuCtx.configure({ ...base, colorSpace: "srgb" }); return 1; })
+      || safe(() => { gpuCtx.configure({ ...base, alphaMode: "opaque" }); return 1; });
+  };
+  const scope = () => { device.pushErrorScope("internal"); device.pushErrorScope("validation"); scoped = 2; };
+  const unscoped = async () => {
+    scoped = 0;
+    const [v, i] = await Promise.all([device.popErrorScope().catch(() => null), device.popErrorScope().catch(() => null)]);
+    return v || i;
+  };
+  const why = (e) => strict ? String(e?.message || e || "unknown error").split("\n")[0].slice(0, 160) : "";
   try {
     gpuCtx = safe(() => srcCanvas.getContext("webgpu"));
+    if (!gpuCtx) return "";
+
+    // Clear and read back one pixel on the GPU, at the size the editor will draw at.
+    if (strict) {
+      const dpr = globalThis.devicePixelRatio || 1, lim = Math.min(device.limits?.maxTextureDimension2D || 8192, 8192);
+      const fit = (v, d) => Math.max(1, Math.min(lim, Math.round((v || d) * dpr)));
+      srcCanvas.width = fit(globalThis.innerWidth, 1280); srcCanvas.height = fit(globalThis.innerHeight, 720);
+      if (!configure(TU.RENDER_ATTACHMENT | TU.COPY_SRC)) return "";
+      rb = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      scope();
+      {
+        const tex = gpuCtx.getCurrentTexture(), enc = device.createCommandEncoder();
+        enc.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0.2, g: 0.4, b: 0.6, a: 1 } }] }).end();
+        enc.copyTextureToBuffer({ texture: tex }, { buffer: rb, bytesPerRow: 256 }, [1, 1, 1]);
+        device.queue.submit([enc.finish()]);
+      }
+      const mapped = rb.mapAsync(GPUMapMode.READ).then(() => "ok", (e) => e || "map failed");
+      const err = await within(unscoped(), 3000, null);
+      if (err) return why(err);
+      const got = await within(mapped, 3000, "late");
+      if (gone) return why(gone.message || "device lost");
+      if (got === "late") return "";
+      if (got !== "ok") return why(got);
+      const px = new Uint8Array(rb.getMappedRange(0, 4));
+      const seen = [px[bgra ? 2 : 0], px[1], px[bgra ? 0 : 2]];
+      rb.unmap();
+      if (Math.abs(seen[0] - 51) > 16 || Math.abs(seen[1] - 102) > 16 || Math.abs(seen[2] - 153) > 16) return `canvas read back ${seen.join(",")}`;
+    }
+
+    // Then read a position-unique pattern back through a 2D canvas, the way the compositor sees it.
+    srcCanvas.width = w; srcCanvas.height = h;
+    if (!configure(TU.RENDER_ATTACHMENT | TU.COPY_DST)) return "";
+    gpuSide = false;
     const c2d = safe(() => dstCanvas.getContext("2d", { colorSpace: "srgb" })) || safe(() => dstCanvas.getContext("2d"));
-    if (!gpuCtx || !c2d) return true;
-    const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST;
-    const ok = safe(() => { gpuCtx.configure({ device, format, usage, alphaMode: "premultiplied", colorSpace: "srgb" }); return 1; })
-      || safe(() => { gpuCtx.configure({ device, format, usage, alphaMode: "opaque" }); return 1; });
-    if (!ok) return true;
+    if (!c2d) return "";
 
     const pattern = new Uint8Array(w * h * 4);
     for (let y = 0, i = 0; y < h; y++) {
@@ -425,7 +477,7 @@ async function checkCanvasInterop(device) {
     };
 
     const score = (px) => {
-      let opaque = 0, bad = 0, nonWhite = 0;
+      let opaque = 0, bad = 0, varied = 0, first = -1;
       // Strides coprime to power-of-two tile sizes so swaps at any tile scale are caught.
       for (let y = 2; y < h; y += 5) {
         for (let x = 3; x < w; x += 7) {
@@ -433,39 +485,39 @@ async function checkCanvasInterop(device) {
           if (px[i + 3] < 128) continue;
           opaque++;
           const pr = px[i], pg = px[i + 1], pb = px[i + 2];
-          if (pr < 250 || pg < 250 || pb < 250) nonWhite++;
+          if (first < 0) first = i;
+          else if (Math.abs(pr - px[first]) > 16 || Math.abs(pg - px[first + 1]) > 16 || Math.abs(pb - px[first + 2]) > 16) varied++;
           const er = x >> 1, eg = y;
           const eb = ((x >> 4) * 53 + (y >> 4) * 97 + (x & 15) * 11 + (y & 15) * 7) & 255;
           if (Math.abs(pr - er) > 16 || Math.abs(pg - eg) > 16 || Math.abs(pb - eb) > 16) bad++;
         }
       }
-      return { opaque, bad, nonWhite };
+      return { opaque, bad, blank: varied === 0 };
     };
 
-    if (device.pushErrorScope) { device.pushErrorScope("validation"); scoped = true; }
+    scope();
     let res = score(writeAndSample());
-    if (scoped) {
-      scoped = false;
-      const err = await device.popErrorScope().catch(() => null);
-      if (err) return true;
+    const err2 = await within(unscoped(), 3000, null);
+    if (err2) return why(err2);
+    if (gone) return why(gone.message || "device lost");
+    if (res.blank) {
+      await within(device.queue.onSubmittedWorkDone().catch(() => {}), 500, null);
+      res = score(writeAndSample());
     }
-    if (res.opaque === 0) {
-      await Promise.race([
-        device.queue.onSubmittedWorkDone().catch(() => {}),
-        new Promise((r) => setTimeout(r, 500)),
-      ]);
-      c2d.clearRect(0, 0, w, h);
-      c2d.drawImage(srcCanvas, 0, 0);
-      res = score(c2d.getImageData(0, 0, w, h).data);
-      if (res.opaque === 0) return true;
+    if (res.blank) {
+      // A browser that hides canvas pixels for privacy hides a plain 2D fill too.
+      c2d.fillStyle = "rgb(51,102,153)";
+      c2d.fillRect(0, 0, 8, 8);
+      const k = c2d.getImageData(2, 2, 1, 1).data;
+      const honest = k[3] > 128 && Math.abs(k[0] - 51) <= 16 && Math.abs(k[1] - 102) <= 16 && Math.abs(k[2] - 153) <= 16;
+      return honest ? why("canvas came back blank") : "";
     }
-    // Ignore all-white privacy-placeholder readbacks (e.g. resistFingerprinting).
-    if (res.nonWhite === 0) return true;
-    return res.bad <= res.opaque * 0.02;
-  } catch {
-    return true;
+    return res.bad <= res.opaque * 0.02 ? "" : "canvas readback mismatch";
+  } catch (e) {
+    return gpuSide || gone ? why(e) : "";
   } finally {
-    if (scoped) device.popErrorScope().catch(() => {});
+    while (scoped-- > 0) device.popErrorScope().catch(() => {});
+    if (rb) safe(() => rb.destroy());
     if (gpuCtx) safe(() => gpuCtx.unconfigure());
     srcCanvas.width = srcCanvas.height = 0;
     dstCanvas.width = dstCanvas.height = 0;
@@ -497,10 +549,31 @@ function probeHdrSwapchain(device) {
   return ok;
 }
 
+const adapterKey = (a) => {
+  const i = a?.info || {};
+  return [i.vendor, i.architecture, i.device, i.description, i.subgroupMinSize, i.subgroupMaxSize, a?.limits?.maxBufferSize, a?.features?.size].join("|");
+};
+
 export async function probeWebGpu() {
   if (typeof navigator === "undefined" || !navigator.gpu) return null;
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
-  if (!adapter) return null;
+  const first = await openWebGpu("high-performance");
+  if (!first) return null;
+  const bad = await checkCanvasInterop(first.device);
+  if (!bad) return first;
+  safe(() => first.device.destroy());
+  // On a laptop with two GPUs the other one is often the one drawing the window.
+  const second = await openWebGpu("low-power", adapterKey(first.adapter));
+  if (second) {
+    if (!(await checkCanvasInterop(second.device))) return second;
+    safe(() => second.device.destroy());
+  }
+  console.warn(`bd-rhi-webgpu: WebGPU canvas unusable on Linux (${bad}); falling back to WebGL2`);
+  return null;
+}
+
+async function openWebGpu(powerPreference, skipKey = "") {
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference }).catch(() => null);
+  if (!adapter || (skipKey && adapterKey(adapter) === skipKey)) return null;
   const al = adapter.limits || {}, requiredLimits = {};
   for (const [k, cap] of LIMIT_CAPS) {
     if (typeof al[k] === "number" && al[k] > 0) requiredLimits[k] = Math.min(al[k], cap);
@@ -516,11 +589,6 @@ export async function probeWebGpu() {
   if (!device && requiredFeatures.length) device = await tryReq({ label, requiredFeatures });
   if (!device) device = await tryReq({ label });
   if (!device) return null;
-  if (!(await checkCanvasInterop(device))) {
-    console.warn("bd-rhi-webgpu: WebGPU canvas readback mismatch on Linux; falling back to WebGL2");
-    safe(() => device.destroy());
-    return null;
-  }
   return { adapter, device };
 }
 
