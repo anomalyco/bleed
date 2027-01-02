@@ -168,6 +168,7 @@ pub fn whats_new_items() -> Vec<WhatsNewItem> {
 /// Newest first, one or two lines each at 240px.
 pub fn whats_new_fixes() -> Vec<str> {
     [
+        "The left sidebar is wider, so its labels have room on both sides.",
         "The web editor shows its loading progress and offers Try again if loading stops.",
         "Slow downloads of the web editor are no longer cut off partway.",
         "Panning with the middle mouse button on Linux no longer pastes text.",
