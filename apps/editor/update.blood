@@ -5546,6 +5546,30 @@ pub fn handle_asset_placed(mut a: App, hash: str, name: str, mime: str, ext: str
 // UI drag (panel resizers, scrubby numeric fields, color SV, Curves plot) & tooltips
 // ============================================================================
 
+/// Largest width (or pages list height) the current window can actually show for drag `kind`
+/// (1 = left dock, 2 = right dock, 3 = pages list), matching `commands.shell_insets_with`.
+priv fn up_panel_max(a: App, kind: u32) -> f64 {
+    if kind == 3u32 {
+        let all = a.d.pages.len().to_f64() * VL_ROW_H + 8.0
+        let cap = if std.f64.is_finite(a.cam.win_h) && a.cam.win_h > 0.0 { geom.min_f64(420.0, a.cam.win_h * 0.4) } else { 420.0 }
+        return geom.max_f64(72.0, geom.min_f64(all, cap))
+    }
+    let ww = a.cam.win_w
+    if !std.f64.is_finite(ww) || ww <= 0.0 { return UP_PANEL_MAX }
+    let min_ui = a.ui_chrome is .Minimized
+    let floating = a.floating_panels || min_ui
+    let live = ws_live(a)
+    let l_on = !min_ui && !(live && a.ws.layout.left_folded)
+    let r_on = if min_ui { !a.selection.is_empty() } else { !(live && a.ws.layout.right_folded) }
+    let l_extra = if !l_on { 0.0 } else if floating { 25.0 } else { 2.0 }
+    let r_extra = if !r_on { 0.0 } else if floating { 24.0 } else { 1.0 }
+    let r_res = if r_on { UP_PANEL_MIN + r_extra } else { 0.0 }
+    let max_l = geom.clamp_f64(ww - UP_RAIL_W - l_extra - r_res - UP_STAGE_MIN, UP_PANEL_MIN, UP_PANEL_MAX)
+    if kind == 1u32 { return max_l }
+    let vl = if l_on { UP_RAIL_W + geom.clamp_f64(a.left_w, UP_PANEL_MIN, max_l) + l_extra } else { 0.0 }
+    geom.clamp_f64(ww - vl - r_extra - UP_STAGE_MIN, UP_PANEL_MIN, UP_PANEL_MAX)
+}
+
 /// Handles global DOM pointer drags started via `SideReq.StartDrag`.
 pub fn handle_ui_drag(mut a: App, x: f64, y: f64, dx: f64, dy: f64, mods: u32, ended: bool, mut reqs: Vec<SideReq>) -> bool {
     let k = a.ui_drag.kind
@@ -5554,7 +5578,7 @@ pub fn handle_ui_drag(mut a: App, x: f64, y: f64, dx: f64, dy: f64, mods: u32, e
     if !ended {
         match k {
             1u32 => {
-                let nv = geom.clamp_f64(a.left_w + dx, UP_PANEL_MIN, UP_PANEL_MAX)
+                let nv = geom.clamp_f64(a.ui_drag.start_val + (x - a.ui_drag.start_x), UP_PANEL_MIN, up_panel_max(a, 1u32))
                 if std.f64.abs(nv - a.left_w) > 0.01 {
                     a.left_w = nv
                     up_sync_stage_from_chrome(mut a, true)
@@ -5563,7 +5587,7 @@ pub fn handle_ui_drag(mut a: App, x: f64, y: f64, dx: f64, dy: f64, mods: u32, e
                 }
             }
             2u32 => {
-                let nv = geom.clamp_f64(a.right_w - dx, UP_PANEL_MIN, UP_PANEL_MAX)
+                let nv = geom.clamp_f64(a.ui_drag.start_val - (x - a.ui_drag.start_x), UP_PANEL_MIN, up_panel_max(a, 2u32))
                 if std.f64.abs(nv - a.right_w) > 0.01 {
                     a.right_w = nv
                     up_sync_stage_from_chrome(mut a, true)
@@ -5572,7 +5596,7 @@ pub fn handle_ui_drag(mut a: App, x: f64, y: f64, dx: f64, dy: f64, mods: u32, e
                 }
             }
             3u32 => {
-                let nv = geom.clamp_f64(a.pages_h + dy, 72.0, 420.0)
+                let nv = geom.clamp_f64(a.ui_drag.start_val + (y - a.ui_drag.start_y), 72.0, up_panel_max(a, 3u32))
                 if std.f64.abs(nv - a.pages_h) > 0.01 {
                     a.pages_h = nv
                     changed = true
@@ -8028,7 +8052,8 @@ priv fn up_handle_msg_inner(
         .StartResizePanel(which) => {
             let pe = web.PointerEvent.parse(ev.value)
             let kind = match which { 0u32 => 1u32, 1u32 => 2u32, _ => 3u32 }
-            let sv = match which { 0u32 => a.left_w, 1u32 => a.right_w, _ => a.pages_h }
+            let (raw, lo): (f64, f64) = match which { 0u32 => (a.left_w, UP_PANEL_MIN), 1u32 => (a.right_w, UP_PANEL_MIN), _ => (a.pages_h, 72.0f64) }
+            let sv = geom.clamp_f64(raw, lo, up_panel_max(a, kind))
             let cur = if which == 2u32 { "ns-resize" } else { "ew-resize" }
             a.ui_drag = UiDrag { kind, start_x: pe.client_x, start_y: pe.client_y, start_val: sv }
             cmds.prevent_default()
@@ -14511,6 +14536,57 @@ test "editor logic: ui_drag, layer range select, paste, dev codegen, DTCG, and a
     assert a.d.nodes[a.d.idx_of(id_a) ?? 0u64].x == 150.0
     assert handle_ui_drag(mut a, 105.0, 200.0, 0.0, 0.0, 0u32, true, mut reqs)
     assert a.ui_drag.kind == 0u32
+
+    // Panel resize tracks the pointer from drag start and clamps to what the window can show.
+    a.cam.win_w = 1100.0
+    a.cam.win_h = 900.0
+    a.left_w = 260.0
+    a.right_w = 240.0
+    assert handle_msg(mut a, mut ts, .StartResizePanel(0u32), web.Event.text(web.EVENT_POINTER_DOWN, "4,100,329,200,9,900,1,1,0"), mut cmds, mut reqs)
+    assert handle_ui_drag(mut a, 200.0, 200.0, -129.0, 0.0, 0u32, false, mut reqs)
+    assert a.left_w == 240.0
+    // Still left of the 240 pt minimum: edge stays pinned until pointer crosses 309.
+    assert !handle_ui_drag(mut a, 280.0, 200.0, 80.0, 0.0, 0u32, false, mut reqs)
+    assert a.left_w == 240.0
+    assert handle_ui_drag(mut a, 329.0, 200.0, 49.0, 0.0, 0u32, false, mut reqs)
+    assert a.left_w == 260.0
+    // Window max at 1100 px is 1100 - 68 - 2 - 241 - 480 = 309.
+    assert handle_ui_drag(mut a, 600.0, 200.0, 271.0, 0.0, 0u32, false, mut reqs)
+    assert a.left_w == 309.0
+    assert handle_ui_drag(mut a, 600.0, 200.0, 0.0, 0.0, 0u32, true, mut reqs)
+    // Next drag inward moves right away with no dead zone.
+    assert handle_msg(mut a, mut ts, .StartResizePanel(0u32), web.Event.text(web.EVENT_POINTER_DOWN, "4,100,378,200,9,900,1,1,0"), mut cmds, mut reqs)
+    assert handle_ui_drag(mut a, 328.0, 200.0, -50.0, 0.0, 0u32, false, mut reqs)
+    assert a.left_w == 259.0
+    assert handle_ui_drag(mut a, 328.0, 200.0, 0.0, 0.0, 0u32, true, mut reqs)
+    // Right dock anchors to its shown width (1100 - 329 - 1 - 480 = 290) when stored width is larger.
+    a.right_w = 400.0
+    assert handle_msg(mut a, mut ts, .StartResizePanel(1u32), web.Event.text(web.EVENT_POINTER_DOWN, "4,100,809,200,9,900,1,1,0"), mut cmds, mut reqs)
+    assert handle_ui_drag(mut a, 839.0, 200.0, 30.0, 0.0, 0u32, false, mut reqs)
+    assert a.right_w == 260.0
+    assert handle_ui_drag(mut a, 950.0, 200.0, 111.0, 0.0, 0u32, false, mut reqs)
+    assert a.right_w == 240.0
+    assert handle_ui_drag(mut a, 829.0, 200.0, -121.0, 0.0, 0u32, false, mut reqs)
+    assert a.right_w == 270.0
+    assert handle_ui_drag(mut a, 829.0, 200.0, 0.0, 0.0, 0u32, true, mut reqs)
+    // Pages splitter anchors to the shown height (3 pages -> 104) rather than a larger stored pages_h.
+    let saved_pages = a.d.pages.clone()
+    let p0 = a.d.pages[0u64]
+    a.d.pages = [p0, p0, p0]
+    a.pages_h = 160.0
+    assert handle_msg(mut a, mut ts, .StartResizePanel(2u32), web.Event.text(web.EVENT_POINTER_DOWN, "50,4,180,209,240,9,1,1,0"), mut cmds, mut reqs)
+    assert handle_ui_drag(mut a, 180.0, 179.0, 0.0, -30.0, 0u32, false, mut reqs)
+    assert a.pages_h == 74.0
+    assert handle_ui_drag(mut a, 180.0, 100.0, 0.0, -79.0, 0u32, false, mut reqs)
+    assert a.pages_h == 72.0
+    assert handle_ui_drag(mut a, 180.0, 199.0, 0.0, 99.0, 0u32, false, mut reqs)
+    assert a.pages_h == 94.0
+    assert handle_ui_drag(mut a, 180.0, 199.0, 0.0, 0.0, 0u32, true, mut reqs)
+    a.d.pages = saved_pages
+    a.left_w = 240.0
+    a.right_w = 240.0
+    a.pages_h = 160.0
+    a.cam.win_w = 1440.0
 
     // Opening and cancelling ExportModal provides an ephemeral PNG row without dirtying or adding undo.
     a.dirty_save = false

@@ -12,8 +12,6 @@ pub fn draw_right_dock(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>)
     let p = u.k.p
     let st = v.style(ui.Style { bg: .Some(if a.ui_drag.kind == 2u32 { p.brand } else { p.border }) })
     v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st })
-    v.on_drag { ev => .Some(.Drag { start: .StartResizePanel(1u32), ev }) }
-    kt_cursor(u, v.scope_id().child("edge"), .ResizeEW)
     v.col("panel", ui.Box { w: .Fixed { pt: u.layout.right_w }, h: .Fill }) { mut v =>
         vr_topbar(u, a, mut v)
         vr_tabrow(u, a, mut v)

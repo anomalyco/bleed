@@ -36,12 +36,10 @@ pub fn draw_left_dock(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) 
     vl_edge(u, a, mut v)
 }
 
-/// The hairline toward the stage. It drags to resize the panel.
+/// The hairline toward the stage. Its 9 pt drag strip lives in `vs_resizers`.
 priv fn vl_edge(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
     let st = v.style(ui.Style { bg: .Some(if a.ui_drag.kind == 1u32 { u.k.p.brand } else { u.k.p.border }) })
     v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st })
-    v.on_drag { ev => .Some(.Drag { start: .StartResizePanel(0u32), ev }) }
-    kt_cursor(u, v.scope_id().child("edge"), .ResizeEW)
 }
 
 /// "now", "5m", "2h" or "3d".
@@ -223,11 +221,9 @@ priv fn vl_file(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
         }
     }
     if !a.pages_folded { vl_pages(u, a, mut v) }
-    // The line under the pages drags to give them more room.
+    // The line under the pages; its 9 pt drag strip lives in `vs_resizers`.
     let line = v.style(ui.Style { bg: .Some(if a.ui_drag.kind == 3u32 { u.k.p.brand } else { u.k.p.border }) })
     v.col("pages-edge", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line }) { _ => {} }
-    v.on_drag { ev => .Some(.Drag { start: .StartResizePanel(2u32), ev }) }
-    kt_cursor(u, v.scope_id().child("pages-edge"), .ResizeNS)
     if editor.photo_tabs_on(a) {
         vp_tabs(u, a, mut v)
         if !(editor.photo_pane(a) is .Layers) { vp_pane(u, a, mut v); return }
@@ -242,11 +238,15 @@ priv fn vl_file(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
     if !a.layers_folded { vl_layers(u, a, mut v) }
 }
 
+/// Shown height of the pages list, shared with the splitter overlay in `vs_resizers`.
+pub fn vl_pages_h(u: DesktopApp, a: editor.App) -> f32 {
+    let all = a.d.pages.len().to_f64() * 32.0 + 8.0
+    geom.min_f64(geom.min_f64(all, a.pages_h), u.win_h.to_f64() * 0.4).to_f32()
+}
+
 priv fn vl_pages(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
     let p = u.k.p
-    let all = a.d.pages.len().to_f64() * 32.0 + 8.0
-    let h = geom.min_f64(geom.min_f64(all, a.pages_h), u.win_h.to_f64() * 0.4)
-    v.scroll("pages", ui.Box { w: .Fill, h: .Fixed { pt: h.to_f32() } }) { mut v =>
+    v.scroll("pages", ui.Box { w: .Fill, h: .Fixed { pt: vl_pages_h(u, a) } }) { mut v =>
         for i in 0u64..a.d.pages.len() {
             let id = a.d.pages[i]
             let name = match a.d.idx_of(id) { .Some(pi) => a.d.nodes[pi].name.clone(), .None => continue }

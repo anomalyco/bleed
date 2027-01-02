@@ -124,6 +124,32 @@ pub fn shell_layout_for(win_w: f32, win_h: f32, s: editor.DesktopSnapshot) -> Sh
     }
 }
 
+/// Width (or height) of a panel splitter's grab band, centered on its 1 pt hairline.
+pub const RESIZE_GRAB_W: f32 = 9.0
+
+/// Vertical span `(y, h)` of a left or right editor dock in window coordinates.
+pub fn ShellLayout.dock_span(l: ShellLayout, left: bool, traffic_lights: bool) -> (f32, f32) {
+    let y = if !l.floating { l.menubar_h } else if traffic_lights && left { TITLE_STRIP_H + 8.0 } else { l.menubar_h + 12.0 }
+    let h = std.num.max<f32>(0.0, if l.floating { l.win_h - y - 12.0 } else { l.win_h - y })
+    (y, h)
+}
+
+/// Grab rect for the left dock's resize edge, centered on its 1 pt hairline.
+pub fn ShellLayout.left_resize_rect(l: ShellLayout, traffic_lights: bool) -> ui.Rect {
+    if !l.left_on { return ui.Rect.zero() }
+    let (y, h) = l.dock_span(true, traffic_lights)
+    let edge = (if l.floating { 12.0 } else { 0.0 }) + RAIL_W + l.left_w + 1.0
+    ui.Rect { x: edge - 4.0, y, w: RESIZE_GRAB_W, h }
+}
+
+/// Grab rect for the right dock's resize edge, centered on its 1 pt hairline.
+pub fn ShellLayout.right_resize_rect(l: ShellLayout) -> ui.Rect {
+    if !l.right_on { return ui.Rect.zero() }
+    let (y, h) = l.dock_span(false, false)
+    let edge = l.win_w - l.right_w - 1.0 - (if l.floating { 12.0 } else { 0.0 })
+    ui.Rect { x: edge - 4.0, y, w: RESIZE_GRAB_W, h }
+}
+
 /// True over the part of the canvas that no panel covers.
 pub fn ShellLayout.in_stage(l: ShellLayout, x: f32, y: f32) -> bool {
     x >= l.stage_x && y >= l.stage_y && x < l.stage_x + l.stage_w && y < l.stage_y + l.stage_h
@@ -217,15 +243,11 @@ pub fn DesktopApp.panel_cursor(s: DesktopApp, x: f32, y: f32, hovered: ui.Id, ac
     }
     let hc = kt_cursor_of(s.reg, hovered)
     if !(hc is .Default) { return hc }
-    if !s.snap.overlay_open && s.select is .None && s.handoff_name.is_empty() && s.snap.screen is .Editor {
+    if hovered.is_none() && !s.snap.overlay_open && s.select is .None && s.handoff_name.is_empty() && s.snap.screen is .Editor {
         let l = s.layout
-        if y >= l.menubar_h {
-            let dr = if l.dock_right > 0.0 { l.dock_right } else { l.stage_x }
-            if l.left_on && !l.floating && x >= dr - 6.0 && x < dr { return .ResizeEW }
-            let table = s.snap.rail is .Variables && VARIABLES_TABLE_READY
-            let rx = if l.right_x > 0.0 { l.right_x } else { l.stage_x + l.stage_w }
-            if l.right_on && !table && !l.floating && x >= rx && x < rx + 5.0 { return .ResizeEW }
-        }
+        if l.left_resize_rect(s.reserve_traffic_lights).contains(x, y) { return .ResizeEW }
+        let table = s.snap.rail is .Variables && VARIABLES_TABLE_READY
+        if !table && l.right_resize_rect().contains(x, y) { return .ResizeEW }
     }
     .Default
 }
@@ -1431,10 +1453,33 @@ test "macOS titlebar double-click hits only empty top strip" {
     assert app.titlebar_at(303.0, 14.0, 32.0, bare_dock, false)
     assert !app.titlebar_at(304.0, 14.0, 32.0, bare_dock, false)
     assert !app.titlebar_at(332.0, 14.0, 32.0, none, false)
+    assert app.panel_cursor(304.0, 200.0, none, none) is .Default
+    assert app.panel_cursor(305.0, 200.0, none, none) is .ResizeEW
     assert app.panel_cursor(307.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(313.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(314.0, 200.0, none, none) is .Default
+    assert app.panel_cursor(307.0, 200.0, some_btn, none) is .Default
     assert app.panel_cursor(348.0, 200.0, none, none) is .Default
+    assert app.panel_cursor(app.layout.right_x - 5.0, 200.0, none, none) is .Default
+    assert app.panel_cursor(app.layout.right_x - 4.0, 200.0, none, none) is .ResizeEW
     assert app.panel_cursor(app.layout.right_x + 2.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(app.layout.right_x + 4.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(app.layout.right_x + 5.0, 200.0, none, none) is .Default
     assert app.panel_cursor(1160.0, 200.0, none, none) is .Default
+
+    // Floating docks: 9 pt grab band centered on the actual 12 pt-inset edges (321 and 1187).
+    app.snap.floating_panels = true
+    app.layout = shell_layout_for(1440.0, 900.0, app.snap)
+    assert app.layout.left_resize_rect(true) == ui.Rect { x: 317.0, y: 36.0, w: 9.0, h: 852.0 }
+    assert app.layout.right_resize_rect() == ui.Rect { x: 1183.0, y: 12.0, w: 9.0, h: 876.0 }
+    assert app.panel_cursor(321.0, 20.0, none, none) is .Default
+    assert app.panel_cursor(317.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(325.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(326.0, 200.0, none, none) is .Default
+    assert app.panel_cursor(1183.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(1191.0, 200.0, none, none) is .ResizeEW
+    assert app.panel_cursor(1192.0, 200.0, none, none) is .Default
+    app.snap.floating_panels = false
 
     // Develop: 48 px top bar accepts bare double-click, and canvas_at accepts stage points.
     let bare_dev = ui.key("root").child("floats").child("dev-top").child("box")

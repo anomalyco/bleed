@@ -7,9 +7,9 @@
 /// not the canvas's.
 namespace bleed_desktop
 
-pub const VS_FLOATS: [str; 61] = [
+pub const VS_FLOATS: [str; 63] = [
     "belt", "help", "hud", "banner", "mini-l", "mini-r", "toasts", "table", "player", "whatsnew", "update",
-    "strip", "options", "quick", "pstrip", "menubar", "flyout", "customize",
+    "strip", "options", "quick", "pstrip", "menubar", "flyout", "customize", "size-l", "size-r",
     "drawer-0", "drawer-1", "drawer-2", "drawer-3", "drawer-4", "drawer-5", "drawer-6", "drawer-7",
     "place", "jobs", "notes", "export", "handoff",
     "dev-top", "dev-right", "dev-compare", "dev-before", "dev-proof", "dev-dialog", "dev-size-l", "dev-size-r", "dev-size-f",
@@ -28,7 +28,7 @@ pub const VS_SLOT_WORKSPACE: u16 = 65534u16
 /// The bars that open over the docks.
 priv fn vs_on_top(name: str) -> bool {
     match name {
-        "flyout" | "customize" | "place" | "jobs" | "notes" | "export" | "handoff" => true,
+        "size-l" | "size-r" | "flyout" | "customize" | "place" | "jobs" | "notes" | "export" | "handoff" => true,
         "drawer-0" | "drawer-1" | "drawer-2" | "drawer-3" | "drawer-4" | "drawer-5" | "drawer-6" | "drawer-7" => true,
         "photo-styles" | "photo-brush" | "photo-clone" | "color-view" | "vector" => true,
         _ => false,
@@ -385,11 +385,9 @@ pub fn draw_app(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
 }
 
 /// One dock: on the window's edge with a hairline toward the stage, or 12 pt inside it.
-priv fn vs_dock(u: DesktopApp, k: VsWork, mut v: ui.View<DesktopMsg>, side: str, x: f32, w: f32, body: |mut ui.View<DesktopMsg>| -> ()) {
+priv fn vs_dock(u: DesktopApp, _k: VsWork, mut v: ui.View<DesktopMsg>, side: str, x: f32, w: f32, body: |mut ui.View<DesktopMsg>| -> ()) {
     let float = u.layout.floating
-    let bar = k.ins.menubar_h.to_f32()
-    let y = if !float { bar } else if u.reserve_traffic_lights && side == "left" { TITLE_STRIP_H + 8.0 } else { bar + 12.0 }
-    let h = if float { u.win_h - y - 12.0 } else { u.win_h - y }
+    let (y, h) = u.layout.dock_span(side == "left", u.reserve_traffic_lights)
     let st = v.style(if float { ui.Style { clip_children: true, ..kt_float_style(u, R_LG) } } else { ui.Style { bg: .Some(u.k.p.bg), clip_children: true } })
     kt_at(mut v, side, x, y) { mut v =>
         v.row("dock", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
@@ -1524,8 +1522,43 @@ priv fn vs_quick_docked(u: DesktopApp, a: editor.App, w: VsWork, mut v: ui.View<
 
 // ---- Over the stage: lists, menus, drawers ----------------------------------
 
+priv fn vs_resizer(u: DesktopApp, mut v: ui.View<DesktopMsg>, name: str, r: ui.Rect, which: u32, label: str, cur: ui.PointerCursor) {
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    vs_float(mut v, name, r.x, r.y) { mut v =>
+        v.row("box", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } }) { mut v =>
+            v.on_drag { ev => .Some(.Drag { start: .StartResizePanel(which), ev }) }
+        }
+        v.describe_click_label(label)
+        kt_cursor(u, v.scope_id().child("box"), cur)
+    }
+}
+
+/// 9 pt grab strips over the editor dock and pages/layers hairlines. Mounted above the docks
+/// (and outside their `clip_children` bounds) and below drawers, flyouts, and overlays.
+priv fn vs_resizers(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
+    let l = u.layout
+    if l.left_on {
+        if a.rail is .File && !a.pages_folded {
+            let (dy, dh) = l.dock_span(true, u.reserve_traffic_lights)
+            let strip = if u.reserve_traffic_lights && !l.floating { TITLE_STRIP_H } else { 0.0 }
+            let py = dy + strip + HEAD_H + 1.0 + SECTION_H + vl_pages_h(u, a)
+            let bot = dy + dh - (if a.whats_new_open { wn_card_h(l.left_w, u.win_h, false) } else { 0.0 })
+            if py < bot {
+                let px = (if l.floating { 12.0 } else { 0.0 }) + RAIL_W + 1.0
+                vs_resizer(u, mut v, "size-p", ui.Rect { x: px, y: py - 4.0, w: l.left_w, h: RESIZE_GRAB_W }, 2u32, "Resize pages", .ResizeNS)
+            }
+        }
+        vs_resizer(u, mut v, "size-l", l.left_resize_rect(u.reserve_traffic_lights), 0u32, "Resize left panel", .ResizeEW)
+    }
+    let table = a.rail is .Variables && VARIABLES_TABLE_READY
+    if l.right_on && !table {
+        vs_resizer(u, mut v, "size-r", l.right_resize_rect(), 1u32, "Resize right panel", .ResizeEW)
+    }
+}
+
 priv fn vs_tops(u: DesktopApp, a: editor.App, w: VsWork, mut v: ui.View<DesktopMsg>) {
     if a.screen is .Editor {
+        vs_resizers(u, a, mut v)
         vs_drawers(u, a, w, mut v)
         draw_photo_drawers(u, a, mut v)
         draw_vector_drawers(u, a, mut v)
