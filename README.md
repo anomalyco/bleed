@@ -19,9 +19,9 @@ People and agents can work on the same file.
 
 <a href="https://bleed.build/app?sample=showcase"><img src="web/public/img/shot-design.webp" alt="The Bleed editor in Design mode, with a six-card grid selected on the canvas and its layout settings in the panel on the right." width="100%"></a>
 
-Bleed is free and needs no account. Your files stay on your computer, in browser storage, a folder, or a `.bleed` file. It is written in [Blood](https://github.com/anomalyco/blood) (~88% of the repo, ~285k lines; compiled to WebAssembly for the web and native binaries for desktop).
+Bleed is free and needs no account. Your files stay on your computer, in browser storage, a folder, or a `.bleed` file. It is written in [Blood](https://github.com/anomalyco/blood).
 
-**Desktop (alpha).** Native builds for [macOS](https://bleed.build/download/macos-arm64) (Apple silicon), [Windows](https://bleed.build/download/windows-x86_64) (x64), and [Linux](https://bleed.build/download/linux-x86_64) (x64), with the `bleed` command included. See [Releases](https://github.com/anomalyco/bleed/releases) for signing and install notes.
+**Desktop (alpha).** Native builds for [macOS](https://bleed.build/download/macos-arm64), [Windows](https://bleed.build/download/windows-x86_64), and [Linux](https://bleed.build/download/linux-x86_64), with the `bleed` command included.
 
 ## One canvas, four ways to work
 
@@ -35,30 +35,29 @@ Bleed is free and needs no account. Your files stay on your computer, in browser
     <td width="50%" valign="top">
       <img src="web/public/img/shot-photo-1440.webp" alt="Photo mode: four graded car images with a histogram and a Curves adjustment." width="100%"><br>
       <b>Photo</b><br>
-      Selections, masks, brushes, healing, liquify, 52 non-destructive adjustments and filters, 3D LUTs, and background removal that runs on your GPU. Develop adds curves, color wheels, perspective, and masks, and Library keeps ratings, albums, and batch export.
+      Selections, masks, brushes, healing, liquify, non-destructive adjustments and filters, 3D LUTs, and background removal that runs on your GPU. Develop adds curves, color wheels, perspective, and masks, and Library keeps ratings, albums, and batch export.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="web/public/img/shot-shaders-1440.webp" alt="Eight live shader fills above a row of vector shapes and booleans." width="100%"><br>
       <b>Shaders</b><br>
-      14 built-in GPU fills for any shape, plus your own WGSL with its parameters as sliders.
+      Built-in GPU fills for any shape, plus your own WGSL with its parameters as sliders.
     </td>
     <td width="50%" valign="top">
       <img src="web/public/img/shot-code-1440.webp" alt="Code mode: measured distances on the canvas, with CSS and a box model in the panel." width="100%"><br>
       <b>Code</b><br>
-      Copy CSS, HTML, Tailwind, React, SwiftUI, Blood, or W3C DTCG tokens. Turn HTML, CSS, and Tailwind into editable layers.
+      Copy CSS, HTML, Tailwind, React, SwiftUI, Blood, or design tokens. Turn HTML, CSS, and Tailwind into editable layers.
     </td>
   </tr>
 </table>
 
 | | |
 |---|---|
-| **Opens** | `.bleed`, `.fig`, `.psd`, `.pdf`, `.ai`, `.eps`, `.dxf`, `.svg`, HTML, images, `.dng`, and some `.arw` and `.cr2` RAW files |
-| **Exports** | `.bleed`, layered PSD, SVG, PDF, PDF/X (beta), `.ai`, EPS, DXF, PNG, JPG, and WebP |
-| **Fonts** | 4,437 families you can search by feeling, plus installed fonts and any `.woff2` |
+| **Opens** | `.bleed`, `.fig`, `.psd`, `.pdf`, `.ai`, `.eps`, `.dxf`, `.svg`, HTML, images, and RAW photos |
+| **Exports** | `.bleed`, layered PSD, SVG, PDF, PDF/X, `.ai`, EPS, DXF, PNG, JPG, and WebP |
+| **Fonts** | Thousands of families you can search by feeling, plus your own fonts |
 | **Renderer** | WebGPU, with a WebGL2 fallback |
-| **Size** | 5.50 MiB for the core editor, compressed with Brotli (optional workers load on demand) |
 
 ## Work with an agent
 
@@ -77,32 +76,30 @@ Add Bleed to any MCP client once:
 
 Then, in the editor, choose **Agents → Connect agent** and give your agent the `bdp_...` code. It calls `project_connect` to join the file you have open. With no file yet, `project_create` returns a link to a new one.
 
-- **You set the access.** Read, comment, or edit, for 15 minutes to 24 hours. The default is 4 hours.
+- **You set the access.** Read, comment, or edit, for as long as you choose.
 - **It sees what it made.** Renders can number every layer, with an ID and a box for each.
 - **You can take it back.** Undo a whole agent turn in one click.
-- **It has the full tool.** 105 document tools, 7 project tools, and 623 RPC commands. 157 design rules check an agent's work and never apply to people.
+- **It has the full tool.** Hundreds of commands cover the whole editor, and design rules check an agent's work and never apply to people.
 
 To work without a browser open, use `bleed mcp` from the [command line](#command-line). The agent skill is in [`skills/bleed-design/SKILL.md`](skills/bleed-design/SKILL.md).
 
 ## Your files stay with you
 
-There are no accounts, no central database, no cookies, and no client-side telemetry. The hosted server keeps aggregate daily page-view, download, and rough returning-visitor counts on the server (opt-in via `BLEED_STATS_FILE`, using keyed 31-day IP hashes in a private sidecar file, with no raw IP addresses stored in stats). Packaged desktop builds check `https://anoma.ly/release/bleed/desktop/<channel>.json` at launch and hourly with a plain HTTPS GET (no install ID or query string; set `BLEED_NO_UPDATE_CHECK=1` to disable). No design files are stored on our server.
+There are no accounts, no central database, no cookies, and no tracking in the app. No design files are stored on our server. We only count daily visits and downloads, and the desktop app checks for updates.
 
 | Way to share | How it works |
 |---|---|
 | **Snapshot link** `#s=` | A whole small file, in the part of the URL that browsers don't send to a server. |
 | **One-time drop** `#drop=` | An encrypted copy, held in memory only. It is deleted on first open, or after 30 minutes. |
-| **Live room** `#room=` | End-to-end encrypted, for up to 64 people. Small rooms connect peer to peer with WebRTC. Otherwise a relay passes encrypted data through memory. |
+| **Live room** `#room=` | End-to-end encrypted, peer to peer or through a relay. |
 | **Direct** | Two people connect with no relay and compare a 6-digit code. Works on the same network. |
 | **File or folder** | Send a `.bleed`, or save a folder of plain text you can diff and commit. |
 
-The key to a drop or a room is in the link, so anyone with the link can open it. The relay never gets the key. It keeps room data for an hour at most, and wipes it 60 seconds after the room empties.
+The key to a drop or a room is in the link, so anyone with the link can open it. The relay never gets the key and forgets room data soon after everyone leaves.
 
-**Agent sessions.** With `bleed mcp`, the key in a `bdp_...` code stays on your machine and requests are end-to-end encrypted. If you give the code to `https://bleed.build/mcp` instead, the server does the encryption for you in memory, so it can read those requests as they pass through.
+**Agent sessions.** With `bleed mcp`, requests are end-to-end encrypted. With the hosted `https://bleed.build/mcp`, the server handles the encryption for you.
 
-**Offline.** After your first visit, a service worker keeps the editor, its bundled fonts, and core assets on your device, so `bleed.build/app` reloads without a connection. The optional 43 MB cutout model and catalog fonts are kept once you've used them. Live rooms, drops, and fonts you haven't loaded yet need a connection.
-
-**Feedback.** The in-app form is optional. It sends what you type only when you submit it, and nothing can be read back through the server.
+**Offline.** After your first visit, the editor works without a connection. Live rooms, drops, and fonts you haven't loaded still need one.
 
 ## Command line
 
@@ -133,9 +130,9 @@ docker build -t bleed .
 docker run --rm -p 127.0.0.1:48995:48995 bleed
 ```
 
-Open <http://localhost:48995/app>. The build downloads the Blood toolchain and the cutout model, and checks both against pinned hashes.
+Open <http://localhost:48995/app>.
 
-For a public server, [`docker-compose.yml`](docker-compose.yml) has a read-only, unprivileged setup. Put an HTTPS proxy in front of it, and set `BLEED_ALLOWED_ORIGINS` to your own domain. In-app feedback stays off until you set `BLEED_FEEDBACK_FILE`.
+For a public server, [`docker-compose.yml`](docker-compose.yml) has a locked-down setup. Put an HTTPS proxy in front of it, and set `BLEED_ALLOWED_ORIGINS` to your own domain. In-app feedback stays off until you set `BLEED_FEEDBACK_FILE`.
 
 ## Build from source
 
@@ -163,9 +160,7 @@ alias bleed="$PWD/target/blood-design"
 export BLEED_DIST="$PWD/dist"
 ```
 
-`./scripts/build.sh --dev` is quicker to build and slower to run. To build the native desktop app on macOS or Linux, run `./scripts/build-desktop.sh` (writes `target/desktop/bleed-desktop`; use `./scripts/package-desktop.sh macos --adhoc` or `linux` to package). On Windows, use `scripts\build-desktop.ps1` and `scripts\package-desktop.ps1`.
-
-A source build leaves out the 43 MB cutout model. Background removal still works with the smaller one.
+`./scripts/build.sh --dev` is quicker to build and slower to run. To build the desktop app, run `./scripts/build-desktop.sh`, or `scripts\build-desktop.ps1` on Windows.
 
 ## What's in the repo
 
@@ -174,7 +169,7 @@ apps/
   editor/       the editor, compiled to WebAssembly
   server/       web server, relay, MCP, and command line
   site_build/   landing page and static site
-  desktop/      Native desktop app (macOS, Windows, Linux)
+  desktop/      native desktop app
 pkg/
   doc  scene  layout  vector  geom         the document and its geometry
   render  raster  shaders  photo  fonts    pixels and type
@@ -192,7 +187,7 @@ scripts/        builds and asset tools
 
 Found a bug, or want something Bleed doesn't do?
 
-- **In the app:** choose **Feedback** in the [editor](https://bleed.build/app), at the bottom of the left rail or on the Home bar. It's also in the **?** menu and under <kbd>⌘</kbd> <kbd>K</kbd>.
+- **In the app:** choose **Feedback** in the [editor](https://bleed.build/app).
 - **On GitHub:** [open an issue](https://github.com/anomalyco/bleed/issues/new/choose).
 
 External pull requests are turned off. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
