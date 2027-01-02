@@ -606,7 +606,7 @@ priv fn cmd_object(mut l: Vec<CommandDef>) {
     add_cmd(mut l, p, "Crop shapes", "", "bool-intersect", .Ws(.VectorCombine(.Crop)), "clip to top shape combine pathfinder")
     add_cmd(mut l, p, "Outline edges", "", "stroke-weight", .Ws(.VectorCombine(.Outline)), "split edges open strokes combine pathfinder")
     add_cmd(mut l, p, "Flatten", "⌘E", "flatten", .FlattenSelected, "convert to vector outline text path expand")
-    add_cmd(mut l, p, "Outline stroke", "⇧⌘O", "stroke-weight", .OutlineStroke, "expand stroke to path shape")
+    add_cmd(mut l, p, "Outline stroke", "⇧⌘O", "stroke-weight", .OutlineStroke, "expand stroke to path shape outline text convert to outlines")
     add_cmd(mut l, p, "Edit points", "↩", "bend", .EnterVectorEdit, "vector edit path anchors nodes")
     add_deep(mut l, p, "Close path", "pen", .VectorClosePath, "join ends vector")
     add_cmd(mut l, p, "Join paths", "⌘J", "join-straight", .VectorJoin, "connect ends endpoints close straight line vector")

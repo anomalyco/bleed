@@ -52,6 +52,8 @@ pub enum W5SideReq {
     TraceCancel
     GlyphsLoad
     OutlineText { ids: Vec<geom.NodeId>, keep_original: bool }
+    /// Outline stroke on a selection that holds text.
+    OutlineTextStroke(Vec<geom.NodeId>)
     TypeMask {
         text: str,
         family: str,
@@ -402,6 +404,9 @@ pub struct PendingW5OutlineBatch {
     pub vec_ids: Vec<geom.NodeId> = []
     pub include_strokes: bool = true
     pub tol: f64 = 0.25
+    /// Expand the text's strokes into filled shapes; `vec_ids` then go through the editor's Outline stroke.
+    pub expand_strokes: bool = false
+    pub stroke_weight: f64 = 0.0
     pub doc_gen: u64 = 0u64
     pub agent_job_id: str = ""
     pub agent_worker_id: u32 = 0u32
@@ -5641,6 +5646,8 @@ priv fn hi_w5_start_outline_batch(
     mut cmds: web.Cmds<Msg>,
     include_strokes: bool = true,
     tol: f64 = 0.25,
+    expand_strokes: bool = false,
+    stroke_weight: f64 = 0.0,
 ) needs { BdHost } {
     let bid = hi_w5_next_id(mut rt)
     let nodes: Vec<W5OutlineNodeAcc> = []
@@ -5669,7 +5676,7 @@ priv fn hi_w5_start_outline_batch(
                     return
                 }
             }
-        } else if !from_ui {
+        } else if !from_ui || expand_strokes {
             vec_ids.push(nid)
         }
     }
@@ -5684,7 +5691,7 @@ priv fn hi_w5_start_outline_batch(
     hi_w5_dispatch_outline_batch(mut rt, PendingW5OutlineBatch {
         batch_id: bid, keep_original, skip_restricted, from_ui,
         nodes: move nodes, vec_ids: move vec_ids,
-        include_strokes, tol, doc_gen: rt.app.doc_gen,
+        include_strokes, tol, expand_strokes, stroke_weight, doc_gen: rt.app.doc_gen,
         agent_job_id: agent_job_id.clone(), agent_worker_id, agent_peer,
     }, move jobs, mut reqs, mut cmds)
 }
@@ -5922,7 +5929,12 @@ priv fn hi_w5_maybe_finish_outline_batch(mut rt: EditorRuntime, batch_id: u32, m
                 buckets.push((ck.clone(), acc.run_vds[k].clone()))
             }
         }
-        let vid = match agent.w5_insert_outlined_text_node(mut rt.app.d, n, td, buckets.view_of(), b.keep_original) {
+        let made = if b.expand_strokes {
+            agent.w5_insert_outlined_text_strokes(mut rt.app.d, n, td, buckets.view_of(), b.keep_original, b.stroke_weight)
+        } else {
+            agent.w5_insert_outlined_text_node(mut rt.app.d, n, td, buckets.view_of(), b.keep_original)
+        }
+        let vid = match made {
             .Ok(id) => id,
             .Err((code, msg)) => {
                 rt.app.d = move before_d
@@ -5934,7 +5946,12 @@ priv fn hi_w5_maybe_finish_outline_batch(mut rt: EditorRuntime, batch_id: u32, m
         if !b.keep_original { let _ = rt.app.d.delete_node(acc.node_id); touched.push(acc.node_id) }
     }
     let total_vec_layers = 0u64
-    for i in 0u64..b.vec_ids.len() {
+    if b.expand_strokes {
+        let missing = false
+        let _ = up_outline_shape_strokes(mut rt.app.d, rt.app.page_id, b.vec_ids.view_of(), mut created, mut missing)
+        if missing { rt.app.push_toast("Could not outline stroke: brush preset is missing", .Warning) }
+    }
+    for i in 0u64..(if b.expand_strokes { 0u64 } else { b.vec_ids.len() }) {
         match agent.w5_expand_non_text_outline(mut rt.app.d, b.vec_ids[i], rt.app.page_id, b.keep_original, b.include_strokes, b.tol, mut created, mut touched) {
             .Ok(cnt) => {
                 total_vec_layers = std.u64.saturating_add(total_vec_layers, cnt)
@@ -5960,14 +5977,16 @@ priv fn hi_w5_maybe_finish_outline_batch(mut rt: EditorRuntime, batch_id: u32, m
     if !b.agent_job_id.is_empty() {
         let actx = hi_w4_agent_ctx_for_job(rt, b.agent_job_id, b.agent_peer)
         let ids_j = hi_w5_node_ids_json(created.view_of())
-        let rj = "{\"ids\":$ids_j,\"count\":${created.len()},\"skipped\":${b.skipped},\"needs_host_shaper\":${if b.any_host_shaper { "true" } else { "false" }}}"
+        let rj = if b.expand_strokes && created.len() == 1u64 {
+            "{\"id\":${doc.json_escape(created[0u64].to_key())},\"ids\":$ids_j,\"count\":1}"
+        } else { "{\"ids\":$ids_j,\"count\":${created.len()},\"skipped\":${b.skipped},\"needs_host_shaper\":${if b.any_host_shaper { "true" } else { "false" }}}" }
         if agent.commit_job_doc_mutation(mut rt.sessions, b.agent_job_id, before_d, mut rt.app.d, mut rt.app.photo, mut rt.app.history, rt.app.fonts, actx, touched.view_of(), rj, rt.app.now_ms) is .Ok(_) {
             up_after_doc_edit(mut rt.app, true, mut reqs)
         }
         hi_wake_job_waits(mut rt, b.agent_worker_id, mut cmds)
     } else if !created.is_empty() {
         rt.app.d.bump()
-        let entry = agent.w5_build_history_entry(before_d, rt.app.d, rt.app.peer_id, 0u64, "Outline text", rt.app.now_ms, 0u64)
+        let entry = agent.w5_build_history_entry(before_d, rt.app.d, rt.app.peer_id, 0u64, if b.expand_strokes { "Outline stroke" } else { "Outline text" }, rt.app.now_ms, 0u64)
         entry.is_agent = false
         let _ = rt.app.history.push(move entry)
         rt.app.selection = created
@@ -7748,6 +7767,9 @@ priv fn hi_w5_handle_side_req(mut rt: EditorRuntime, move req: W5SideReq, mut cm
             hi_emit_frame(mut cmds, false)
         }
         .GlyphsLoad => hi_w5_start_ui_glyphs(mut rt, mut follow, mut cmds),
+        .OutlineTextStroke(ids) => {
+            hi_w5_start_outline_batch(mut rt, ids.view_of(), false, false, true, "", 0u32, 0u64, mut follow, mut cmds, true, 0.25, true, 0.0)
+        }
         .OutlineText { ids, keep_original } => {
             hi_w5_start_outline_batch(mut rt, ids.view_of(), keep_original, false, true, "", 0u32, 0u64, mut follow, mut cmds)
         }
@@ -8248,7 +8270,7 @@ priv fn hi_w5_dispatch_agent_job(
             hi_w5_start_outline_batch(
                 mut rt, ids.view_of(), hi_j_bool(p, "keep_original", false), hi_j_bool(p, "skip_restricted", false),
                 false, pj.job_id.clone(), pj.worker_id, pj.agent_peer, mut follow, mut cmds,
-                inc_st, tol,
+                inc_st, tol, hi_j_bool(p, "expand_strokes", false), hi_j_f64(p, "stroke_weight", 0.0),
             )
             if rt.app.d.rev != rev_before { changed = true }
         }

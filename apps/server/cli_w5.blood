@@ -2227,6 +2227,8 @@ priv fn cw5_job_create_outlines(
     let skip_rest = cli_jdoc_bool(p, "skip_restricted", false)
     let inc_strokes = cli_jdoc_bool(p, "include_strokes", true)
     let tol = cw4_j_f64(p, "tol") ?? 0.25
+    let expand = cli_jdoc_bool(p, "expand_strokes", false)
+    let stroke_w = cw4_j_f64(p, "stroke_weight") ?? 0.0
     let ids: Vec<geom.NodeId> = []
     if p.get("ids") is .Some(arr) && arr.is_array() {
         for i in 0u64..arr.len() {
@@ -2265,7 +2267,11 @@ priv fn cw5_job_create_outlines(
     let created: Vec<geom.NodeId> = []
     for i in 0u64..staged.len() {
         let (n, td, buckets) = staged[i]
-        let vid = agent.w5_insert_outlined_text_node(mut d, n, td, buckets.view_of(), keep_orig)?
+        let vid = if expand {
+            agent.w5_insert_outlined_text_strokes(mut d, n, td, buckets.view_of(), keep_orig, stroke_w)?
+        } else {
+            agent.w5_insert_outlined_text_node(mut d, n, td, buckets.view_of(), keep_orig)?
+        }
         created.push(vid); touched.push(vid)
         if !keep_orig { let _ = d.delete_node(n.id); touched.push(n.id) }
     }
@@ -2283,6 +2289,9 @@ priv fn cw5_job_create_outlines(
         return .Err(("refused", "No nodes were outlined; originals kept."))
     }
     let ids_j = cli_node_ids_json(created.view_of())
+    if expand && created.len() == 1u64 {
+        return .Ok("{\"id\":${doc.json_escape(created[0u64].to_key())},\"ids\":$ids_j,\"count\":1}")
+    }
     .Ok("{\"ids\":$ids_j,\"count\":${created.len()},\"skipped\":$skipped,\"needs_host_shaper\":false}")
 }
 

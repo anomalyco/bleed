@@ -3010,6 +3010,9 @@ priv fn rvp_exec_expand_stroke(
     } else {
         idxs.push(rvp_req_stroke_idx(orig, p, "stroke_idx")?)
     }
+    if orig.kind is .Text {
+        return .Err(err_hint("bad_args", "Node '${id.to_key()}' is text; vector.expand_stroke needs a shape or vector", "id", "Use vector.outline_stroke to outline text and expand its strokes."))
+    }
     let lp = w5_node_local_path_checked(orig, "id")?
     let expanded: Vec<(doc.VectorData, doc.Paint)> = []
     for k in 0u64..idxs.len() {

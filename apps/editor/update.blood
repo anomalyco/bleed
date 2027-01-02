@@ -7324,73 +7324,102 @@ priv fn up_do_flatten(mut a: App, mut reqs: Vec<SideReq>) -> bool {
 
 priv fn up_do_outline_stroke(mut a: App, mut reqs: Vec<SideReq>) -> bool {
     if a.selection.is_empty() { return false }
+    let texts: Vec<geom.NodeId> = []
+    let any_stroke = false
+    for i in 0u64..a.selection.len() {
+        if a.d.idx_of(a.selection[i]) is .Some(ni) {
+            let n = a.d.nodes[ni]
+            if !n.strokes.is_empty() { any_stroke = true }
+            if (n.kind is .Text) && !n.deleted && !n.locked && !n.locks.is_all() {
+                if n.text is .Some(td) && !td.content.trim().is_empty() { texts.push(n.id) }
+            }
+        }
+    }
+    if !texts.is_empty() {
+        if up_any_linked_instance_child(a.d, texts.view_of()) {
+            a.push_toast("Detach the enclosing instance before outlining its layers.", .Warning)
+            return true
+        }
+        // The glyphs come from a worker, so the rest of the selection waits and shares one undo step.
+        reqs.push(.W5(.OutlineTextStroke(a.selection.clone())))
+        return true
+    }
     let before = a.d.clone()
     let sel = a.selection.clone()
-    let builtins = vp_builtin_brushes()
     let next_sel: Vec<geom.NodeId> = Vec.with_capacity(sel.len())
-    let changed = false
     let missing_brush = false
+    let changed = up_outline_shape_strokes(mut a.d, a.page_id, sel.view_of(), mut next_sel, mut missing_brush)
+    if missing_brush {
+        a.push_toast("Could not outline stroke: brush preset is missing", .Warning)
+    } else if !changed && !any_stroke {
+        a.push_toast("Add a stroke to this layer first", .Neutral)
+        return true
+    }
+    if !changed { return missing_brush }
+    a.selection = move next_sel
+    vp_commit_doc(mut a, before, "Outline stroke", true, mut reqs)
+    true
+}
+
+/// Turns the first stroke of each shape in `sel` into a filled path and lists what stays selected.
+priv fn up_outline_shape_strokes(mut d: doc.Doc, page: geom.NodeId, sel: [geom.NodeId], mut next_sel: Vec<geom.NodeId>, mut missing_brush: bool) -> bool {
+    let builtins = vp_builtin_brushes()
+    let changed = false
     for i in 0u64..sel.len() {
         let id = sel[i]
-        let .Some(ni) = a.d.idx_of(id) else { continue }
-        let orig = a.d.nodes[ni].clone()
+        let .Some(ni) = d.idx_of(id) else { continue }
+        let orig = d.nodes[ni].clone()
         if orig.deleted || orig.locked || orig.locks.is_all() || orig.strokes.is_empty() {
             next_sel.push(id)
             continue
         }
         let st = orig.strokes[0u64].clone()
         let base_vd = vector.node_base_path(orig)
-        let parts = match agent.w5_expand_stroke_or_brush(a.d, builtins.view_of(), base_vd, st, 0.25) {
+        let parts = match agent.w5_expand_stroke_or_brush(d, builtins.view_of(), base_vd, st, 0.25) {
             .Ok(ps) => ps,
             .Err(_) => { missing_brush = true; next_sel.push(id); continue },
         }
         if parts.is_empty() { next_sel.push(id); continue }
         if parts.len() == 1u64 && orig.children.is_empty() {
             let (norm, b) = vector.normalize_path(parts[0u64].0.clone())
-            a.d.nodes[ni].kind = .Vector
-            a.d.nodes[ni].x += b.x
-            a.d.nodes[ni].y += b.y
-            a.d.nodes[ni].w = geom.max_f64(1.0, b.w)
-            a.d.nodes[ni].h = geom.max_f64(1.0, b.h)
-            a.d.nodes[ni].vector = .Some(move norm)
-            a.d.nodes[ni].fills = [parts[0u64].1.clone()]
-            a.d.nodes[ni].strokes.clear()
-            a.d.nodes[ni].rev += 1u64
-            a.d.recompute_subtree_transforms(id)
+            d.nodes[ni].kind = .Vector
+            d.nodes[ni].x += b.x
+            d.nodes[ni].y += b.y
+            d.nodes[ni].w = geom.max_f64(1.0, b.w)
+            d.nodes[ni].h = geom.max_f64(1.0, b.h)
+            d.nodes[ni].vector = .Some(move norm)
+            d.nodes[ni].fills = [parts[0u64].1.clone()]
+            d.nodes[ni].strokes.clear()
+            d.nodes[ni].rev += 1u64
+            d.recompute_subtree_transforms(id)
             next_sel.push(id)
         } else {
-            let par = if orig.parent.is_some() && a.d.contains(orig.parent) { orig.parent } else { a.page_id }
+            let par = if orig.parent.is_some() && d.contains(orig.parent) { orig.parent } else { page }
             let grp = doc.Node.new(geom.NodeId.none(), .Group, "${orig.name} (expanded)")
             grp.x = orig.x; grp.y = orig.y; grp.w = orig.w; grp.h = orig.h
             grp.rotation = orig.rotation; grp.flip_x = orig.flip_x; grp.flip_y = orig.flip_y
             grp.opacity = orig.opacity; grp.blend = orig.blend
-            let gid = a.d.add_node(par, move grp)
+            let gid = d.add_node(par, move grp)
             for pi in 0u64..parts.len() {
                 let (nv, bb) = vector.normalize_path(parts[pi].0.clone())
                 let vn = doc.Node.new(geom.NodeId.none(), .Vector, "Brush ${pi + 1u64}")
                 vn.x = bb.x; vn.y = bb.y; vn.w = geom.max_f64(1.0, bb.w); vn.h = geom.max_f64(1.0, bb.h)
                 vn.vector = .Some(move nv)
                 vn.fills.push(parts[pi].1.clone())
-                let _ = a.d.add_node(gid, move vn)
+                let _ = d.add_node(gid, move vn)
             }
             if orig.children.is_empty() {
-                let _ = a.d.delete_node(orig.id)
-            } else if a.d.idx_of(orig.id) is .Some(oi) {
-                a.d.nodes[oi].strokes.clear()
-                a.d.nodes[oi].rev += 1u64
+                let _ = d.delete_node(orig.id)
+            } else if d.idx_of(orig.id) is .Some(oi) {
+                d.nodes[oi].strokes.clear()
+                d.nodes[oi].rev += 1u64
             }
-            a.d.recompute_subtree_transforms(gid)
+            d.recompute_subtree_transforms(gid)
             next_sel.push(gid)
         }
         changed = true
     }
-    if missing_brush {
-        a.push_toast("Could not outline stroke: brush preset is missing", .Warning)
-    }
-    if !changed { return missing_brush }
-    a.selection = move next_sel
-    vp_commit_doc(mut a, before, "Outline stroke", true, mut reqs)
-    true
+    changed
 }
 
 /// Gives the selected paths' strokes a width profile. A stroke has one weight, so what varies in width
@@ -14732,6 +14761,23 @@ test "editor logic: w7b crop undo, single bake, adjust reorder, shortcuts, hex4,
     a.selection = [mlid]
     let _ = handle_msg(mut a, mut ts, .OutlineStroke, web.Event.empty(), mut cmds, mut reqs)
     if a.d.idx_of(mlid) is .Some(mli) { assert a.d.nodes[mli].strokes.len() == 1u64 } else { assert false }
+
+    // OutlineStroke on text, with or without a stroke, hands the selection to the outline worker.
+    let otid = a.d.alloc_id()
+    let otn = doc.Node.new(otid, .Text, "Label")
+    otn.w = 80.0; otn.h = 20.0
+    otn.text = .Some(doc.TextData { content: "Label" })
+    let _ = a.d.add_node(a.page_id, move otn)
+    a.selection = [otid, mlid]
+    reqs.clear()
+    assert handle_msg(mut a, mut ts, .OutlineStroke, web.Event.empty(), mut cmds, mut reqs)
+    let queued = false
+    for i in 0u64..reqs.len() {
+        if reqs[i] is .W5(wr) && wr is .OutlineTextStroke(qids) && qids.len() == 2u64 && qids[0u64] == otid { queued = true }
+    }
+    assert queued
+    reqs.clear()
+    let _ = a.d.delete_node(otid)
     a.selection = [rid]
 
     // T143: PickerSetHex parses alpha on 4-digit and 8-digit hex, preserves alpha on 3/6-digit.

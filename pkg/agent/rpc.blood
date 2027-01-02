@@ -680,7 +680,7 @@ E~text.fit_box~Fit a live editable text node (font_size, optional letter_spacing
 E~vector.set_path~Set a node's vector geometry from an SVG path `d` string. With normalize:true (default), space:local adds the path bounds origin to existing x/y unless shift_origin:false. Use space:parent for parent/frame coordinates to replace x/y. preserve_gradients:true keeps linear and radial handles fixed in parent pixels on unrotated, unflipped nodes.~{"type":"object","properties":{"id":{"type":"string"},"d":{"type":"string"},"fill_rule":{"type":"string","enum":["nonzero","evenodd"]},"normalize":{"type":"boolean"},"shift_origin":{"type":"boolean"},"space":{"type":"string","enum":["local","parent"],"default":"local"},"preserve_gradients":{"type":"boolean","default":false}},"required":["id","d"]}
 E~vector.boolean~Combine 2+ shape/vector nodes using curve-preserving union, subtract, intersect, or exclude (curves stay exact cubic Beziers). ids[0] is the base shape (for subtract, ids[0] minus ids[1..]); the result is inserted at ids[0]'s sibling position. When non_destructive is true (default unless keep_originals is true), operands are nested as editable children of the returned boolean node and editing/deleting a child or changing bool_op recomputes it live. When keep_originals is true, originals stay as visible siblings.~{"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}},"op":{"type":"string","enum":["union","subtract","intersect","exclude"]},"name":{"type":"string"},"non_destructive":{"type":"boolean"},"keep_originals":{"type":"boolean"},"tolerance":{"type":"number"}},"required":["ids","op"]}
 E~vector.flatten~Flatten a shape or vector node (or list of nodes) into a single vector path.~{"type":"object","properties":{"id":{"type":"string"},"ids":{"type":"array","items":{"type":"string"}},"tolerance":{"type":"number"}}}
-E~vector.outline_stroke~Expand a node's stroke into a filled vector outline path.~{"type":"object","properties":{"id":{"type":"string"},"weight":{"type":"number"},"replace":{"type":"boolean"}},"required":["id"]}
+E~vector.outline_stroke~Expand a node's stroke into a filled vector outline path. On a text node, queues a job that converts the text to outlines and expands its strokes around the kept fill.~{"type":"object","properties":{"id":{"type":"string"},"weight":{"type":"number"},"replace":{"type":"boolean"}},"required":["id"]}
 E~vector.simplify~Remove duplicate/zero-length segments, strip collinear anchors within tolerance, and (when fit_curves is true, default) refit dense smooth runs of >= 6 LineTo segments (turning angle < corner_angle_deg) into compact cubic Beziers.~{"type":"object","properties":{"id":{"type":"string"},"tolerance":{"type":"number"},"corner_angle_deg":{"type":"number"},"fit_curves":{"type":"boolean"}},"required":["id"]}
 E~vector.round_corners~Return updated x, y, w, h after normalizing the result. Fillet sharp corners between consecutive LineTo segments using circular-arc cubic Beziers (curved corners stay untouched; shared-edge trims clamp proportionally to prevent overlap). Supports optional per-corner radii and anchor indices.~{"type":"object","properties":{"id":{"type":"string"},"radius":{"type":"number"},"radii":{"type":"array","items":{"type":"number"}},"indices":{"type":"array","items":{"type":"integer"}}},"required":["id"]}
 E~vector.mirror~Reflect a shape/vector across vertical line x=cx (axis 'x', mirrors horizontally left-to-right), horizontal line y=cy (axis 'y', top-to-bottom), or line through (cx,cy) at angle_deg (axis 'angle'). (cx,cy) defaults to the node center in parent space. When merge is true, unions original and reflection via curve-preserving boolean (keep_original defaults to false when merge is true, true otherwise).~{"type":"object","properties":{"id":{"type":"string"},"axis":{"type":"string","enum":["x","y","angle"]},"cx":{"type":"number"},"cy":{"type":"number"},"angle_deg":{"type":"number"},"keep_original":{"type":"boolean"},"merge":{"type":"boolean"},"name":{"type":"string"}},"required":["id"]}
@@ -11529,7 +11529,14 @@ priv fn exec_single_routed(
         }
         .CoreDocPageTree => handle_doc_page_tree(canon, p, mut ctx, mut d, mut store),
         .CoreNodeLayout => handle_node_layout(canon, p, mut ctx, mut d, mut store),
-        .CoreStyleTextVecComp => handle_style_text_vector_comp(canon, p, mut ctx, mut d, catalog),
+        .CoreStyleTextVecComp => {
+            if canon == "vector.outline_stroke" {
+                if req_live_node(d, p) is .Ok((tid, tni)) && (d.nodes[tni].kind is .Text) {
+                    return rtp_exec_outline_stroke(canon, p, tid, mut ctx, d, mut sessions, dry_run)
+                }
+            }
+            handle_style_text_vector_comp(canon, p, mut ctx, mut d, catalog)
+        }
         .CoreTokenShaderProtoComment => handle_token_shader_proto_comment(canon, p, mut ctx, mut d),
         .CorePhoto => {
             if canon == "pixel.brush" {

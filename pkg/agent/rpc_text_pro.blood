@@ -706,6 +706,331 @@ pub fn w5_insert_outlined_text_node(
     .Ok(gid)
 }
 
+/// Most glyph path segments, summed over every stroke, that one text layer may expand.
+priv const RTP_MAX_STROKE_VERBS: u64 = 12000u64
+/// Glyph path segments expanded together, kept under the stroke expander's own budget.
+priv const RTP_STROKE_CHUNK_VERBS: u64 = 600u64
+
+@derive(Copy)
+priv struct RtpContour {
+    v0: u64
+    v1: u64
+    p0: u64
+    p1: u64
+    bb: geom.Rect
+}
+
+priv struct RtpOutLayer {
+    name: str
+    path: doc.VectorData
+    fills: Vec<doc.Paint>
+    styled: bool = false
+    opacity: f32 = 1.0
+    full_box: bool = false
+}
+
+priv fn rtp_op(x: f32) -> f32 {
+    if std.f32.is_finite(x) { geom.clamp_f32(x, 0.0f32, 1.0f32) } else { 1.0f32 }
+}
+
+/// The strokes a text layer draws, in the solid color and plain style the renderer gives them.
+/// A `weight` above zero replaces the first stroke's weight, or adds a white stroke when there is none.
+@inline(never)
+priv fn rtp_text_strokes(d: doc.Doc, n: doc.Node, weight: f64) -> Vec<doc.Stroke> {
+    let src = n.strokes.clone()
+    if weight > 0.0 {
+        if src.is_empty() { src.push(doc.Stroke.solid(geom.Color.white(), weight, .Center)) }
+        else { src[0u64].weight = weight }
+    }
+    let out: Vec<doc.Stroke> = []
+    for i in 0u64..src.len() {
+        if out.len() >= 8u64 { break }
+        let st = src[i]
+        let op = rtp_op(st.paint.opacity)
+        if !st.paint.visible || !std.f64.is_finite(st.weight) || st.weight <= 0.0 || op <= 0.0005f32 { continue }
+        let paint = st.paint.clone()
+        if !(paint.kind is .Solid) && !paint.stops.is_empty() {
+            let g = doc.Paint.solid(d.resolve_stop_color(paint.stops[0u64], n.id))
+            g.opacity = op
+            paint = move g
+        } else if !(paint.kind is .Solid) {
+            let g = doc.Paint.solid(d.resolve_paint_color(paint, n.id))
+            g.opacity = op
+            paint = move g
+        }
+        if d.resolve_paint_color(paint, n.id).a * op <= 0.0005f32 { continue }
+        let o = doc.Stroke.solid(paint.color, geom.min_f64(st.weight, 512.0), st.align)
+        o.paint = move paint
+        o.join = st.join
+        o.miter_limit = st.miter_limit
+        out.push(move o)
+    }
+    out
+}
+
+priv fn rtp_contours(v: doc.VectorData) -> Vec<RtpContour> {
+    let out: Vec<RtpContour> = []
+    let pi = 0u64
+    let open = false
+    let c = RtpContour { v0: 0u64, v1: 0u64, p0: 0u64, p1: 0u64, bb: geom.Rect.empty() }
+    for vi in 0u64..v.verbs.len() {
+        let vb = v.verbs[vi]
+        let cnt = if vb == doc.VERB_CLOSE { 0u64 } else if vb == doc.VERB_QUAD { 2u64 } else if vb == doc.VERB_CUBIC { 3u64 } else { 1u64 }
+        if pi + cnt > v.pts.len() { break }
+        if vb == doc.VERB_MOVE {
+            if open && c.p1 - c.p0 > 1u64 { out.push(c) }
+            c = RtpContour { v0: vi, v1: vi, p0: pi, p1: pi, bb: geom.Rect.empty() }
+            open = true
+        }
+        for k in pi..(pi + cnt) { c.bb = c.bb.include_pt(v.pts[k]) }
+        pi += cnt
+        c.v1 = vi + 1u64
+        c.p1 = pi
+    }
+    if open && c.p1 - c.p0 > 1u64 { out.push(c) }
+    out
+}
+
+priv fn rtp_root(mut up: Vec<u64>, i: u64) -> u64 {
+    let r = i
+    while up[r] != r {
+        up[r] = up[up[r]]
+        r = up[r]
+    }
+    r
+}
+
+/// Groups the contours `ids` (sorted left to right) whose boxes, grown by `pad`, touch.
+priv fn rtp_cluster(cs: [RtpContour], ids: [u64], pad: f64) -> Vec<Vec<u64>> {
+    let n = ids.len()
+    let up: Vec<u64> = Vec.with_capacity(n)
+    for i in 0u64..n { up.push(i) }
+    for i in 0u64..n {
+        let a = cs[ids[i]].bb.expand(pad)
+        let j = i + 1u64
+        while j < n && cs[ids[j]].bb.x - pad <= a.right() {
+            if a.intersects(cs[ids[j]].bb.expand(pad)) {
+                let ra = rtp_root(mut up, i)
+                let rb = rtp_root(mut up, j)
+                if ra != rb { up[rb] = ra }
+            }
+            j += 1u64
+        }
+    }
+    let out: Vec<Vec<u64>> = []
+    let slot: Vec<u64> = Vec.filled(n, n)
+    for i in 0u64..n {
+        let r = rtp_root(mut up, i)
+        if slot[r] == n {
+            slot[r] = out.len()
+            out.push([ids[i]])
+        } else {
+            out[slot[r]].push(ids[i])
+        }
+    }
+    out
+}
+
+priv fn rtp_cluster_path(v: doc.VectorData, cs: [RtpContour], ids: [u64]) -> doc.VectorData {
+    let out = doc.VectorData { fill_rule: .NonZero, closed: true }
+    for i in 0u64..ids.len() {
+        let c = cs[ids[i]]
+        for k in c.v0..c.v1 { out.verbs.push(v.verbs[k]) }
+        if v.verbs[c.v1 - 1u64] != doc.VERB_CLOSE { out.verbs.push(doc.VERB_CLOSE) }
+        for k in c.p0..c.p1 { out.pts.push(v.pts[k]) }
+    }
+    out
+}
+
+priv fn rtp_cluster_verbs(cs: [RtpContour], ids: [u64]) -> u64 {
+    let t = 0u64
+    for i in 0u64..ids.len() { t += cs[ids[i]].v1 - cs[ids[i]].v0 }
+    t
+}
+
+/// Expands a stroke around glyph outlines one cluster of letters at a time, so long text stays
+/// inside the expander's budget and keeps its counters.
+@inline(never)
+priv fn rtp_expand_text_stroke(v: doc.VectorData, st: doc.Stroke, tol: f64) -> doc.VectorData {
+    let opts = vector.StrokeExpandOptions { weight: st.weight, align: st.align, join: st.join, miter_limit: st.miter_limit, tol }
+    let cs = rtp_contours(v)
+    let ids: Vec<u64> = Vec.with_capacity(cs.len())
+    for i in 0u64..cs.len() { ids.push(i) }
+    let out = doc.VectorData { fill_rule: .NonZero }
+    if v.verbs.len() <= RTP_STROKE_CHUNK_VERBS {
+        return vector.expand_stroke_ex(rtp_cluster_path(v, cs.view_of(), ids.view_of()), opts)
+    }
+    ids.sort_by { a, b =>
+        let xa = cs[a].bb.x
+        let xb = cs[b].bb.x
+        if xa < xb { .Less } else if xa > xb { .Greater } else { .Equal }
+    }
+    let reach = match st.align { .Inside => 0.0, .Center => st.weight * 0.5, .Outside => st.weight }
+    let groups = rtp_cluster(cs.view_of(), ids.view_of(), reach)
+    for g in 0u64..groups.len() {
+        let parts: Vec<Vec<u64>> = if reach > 0.0 && rtp_cluster_verbs(cs.view_of(), groups[g].view_of()) > RTP_STROKE_CHUNK_VERBS {
+            rtp_cluster(cs.view_of(), groups[g].view_of(), 0.0)
+        } else {
+            [groups[g].clone()]
+        }
+        for k in 0u64..parts.len() {
+            let part = rtp_cluster_path(v, cs.view_of(), parts[k].view_of())
+            w5_append_vd_shifted(mut out, vector.expand_stroke_ex(part, opts), 0.0, 0.0)
+        }
+    }
+    out
+}
+
+/// Like `w5_insert_outlined_text_node`, and also turns the text's strokes into filled shapes
+/// stacked around its fill the way the text draws them. Text without a stroke is outlined as is.
+@inline(never)
+pub fn w5_insert_outlined_text_strokes(
+    mut d: doc.Doc,
+    n: doc.Node,
+    td: doc.TextData,
+    buckets: [(str, doc.VectorData)],
+    keep_orig: bool,
+    weight: f64,
+) -> Result<geom.NodeId, (str, str)> {
+    let strokes = rtp_text_strokes(d, n, if std.f64.is_finite(weight) { weight } else { 0.0 })
+    if strokes.is_empty() { return w5_insert_outlined_text_node(mut d, n, td, buckets, keep_orig) }
+    let par = n.parent
+    let .Some(pi) = d.idx_of(par) else {
+        return .Err(("not_found", "Text parent container no longer exists."))
+    }
+    if d.nodes[pi].deleted || !d.nodes[pi].kind.is_container() {
+        return .Err(("not_found", "Text parent container no longer exists."))
+    }
+    let glyphs = doc.VectorData { fill_rule: .NonZero }
+    let runs = 0u64
+    for i in 0u64..buckets.len() {
+        if buckets[i].1.verbs.is_empty() || buckets[i].1.pts.is_empty() { continue }
+        if !w5_path_is_finite(buckets[i].1) { return .Err(("bad_args", "Text outlines are too large.")) }
+        w5_append_vd_shifted(mut glyphs, buckets[i].1, 0.0, 0.0)
+        runs += 1u64
+    }
+    if runs == 0u64 { return .Err(("bad_args", "Text has no visible glyphs to outline.")) }
+    if glyphs.verbs.len() * strokes.len() > RTP_MAX_STROKE_VERBS {
+        return .Err(("budget_exceeded", "This text is too long to outline its stroke. Split it up, or convert it to outlines."))
+    }
+
+    let bound = d.resolve_node_color_binding(n)
+    let base: Vec<doc.Paint> = []
+    for i in 0u64..n.fills.len() {
+        let p = n.fills[i].clone()
+        if !p.visible || rtp_op(p.opacity) <= 0.0005f32 { continue }
+        if base.is_empty() && p.var_id.is_none() && bound.is_some() && p.kind is .Solid {
+            if d.resolve_var_color(bound, n.id) is .Some(c) { p.color = c }
+        }
+        base.push(move p)
+    }
+    let has_fill = !base.is_empty() || (n.fills.is_empty() && td.style.has_color)
+    if n.fills.is_empty() && has_fill {
+        let c = if td.style.color_var_id.is_some() { d.resolve_text_style_color(td.style, n.id) }
+            else if bound.is_some() { d.resolve_var_color(bound, n.id) ?? td.style.color }
+            else { td.style.color }
+        base.push(doc.Paint.solid(c))
+    }
+    let fill_op = rtp_op(n.fill_opacity)
+    let fs = if std.f64.is_finite(td.style.font_size) && td.style.font_size > 0.0 { td.style.font_size } else { 16.0 }
+    let tol = geom.clamp_f64(fs * 0.004, 0.05, 0.25)
+
+    let behind: Vec<RtpOutLayer> = []
+    let inside: Vec<RtpOutLayer> = []
+    let outside: Vec<RtpOutLayer> = []
+    let center: Vec<RtpOutLayer> = []
+    for i in 0u64..strokes.len() {
+        let st = strokes[i].clone()
+        let name = if strokes.len() == 1u64 { "Stroke" } else { "Stroke ${i + 1u64}" }
+        if !has_fill && st.align is .Inside { st.align = .Center }
+        let path = rtp_expand_text_stroke(glyphs, st, tol)
+        if path.verbs.is_empty() { continue }
+        let layer = RtpOutLayer { name, path: move path, fills: [st.paint.clone()] }
+        match strokes[i].align {
+            .Inside => inside.push(move layer),
+            .Outside => if has_fill { behind.push(move layer) } else { outside.push(move layer) },
+            .Center => center.push(move layer),
+        }
+    }
+    if behind.is_empty() && inside.is_empty() && outside.is_empty() && center.is_empty() {
+        return .Err(("refused", "Could not outline this text's stroke."))
+    }
+
+    // Outside strokes go under the fill, the first one nearest to it.
+    let layers: Vec<RtpOutLayer> = []
+    let k = behind.len()
+    while k > 0u64 { k -= 1u64; layers.push(behind[k].clone()) }
+    if has_fill && fill_op > 0.0005f32 {
+        let r = 0u64
+        for i in 0u64..buckets.len() {
+            if buckets[i].1.verbs.is_empty() || buckets[i].1.pts.is_empty() { continue }
+            r += 1u64
+            let ck = buckets[i].0
+            let fills: Vec<doc.Paint> = if ck.is_empty() { base.clone() } else { [doc.Paint.solid(geom.Color.parse_css(ck) ?? td.style.color)] }
+            let full = w5_has_non_solid_fill(fills.view_of())
+            layers.push(RtpOutLayer {
+                name: if runs == 1u64 { "Fill" } else { "Run $r" },
+                path: buckets[i].1.clone(), fills: move fills,
+                styled: ck.is_empty(), opacity: fill_op, full_box: full,
+            })
+        }
+    }
+    for i in 0u64..inside.len() { layers.push(inside[i].clone()) }
+    for i in 0u64..outside.len() { layers.push(outside[i].clone()) }
+    for i in 0u64..center.len() { layers.push(center[i].clone()) }
+
+    let text_box = geom.Rect.new(0.0, 0.0, geom.max_f64(1.0, n.w), geom.max_f64(1.0, n.h))
+    let boxes: Vec<geom.Rect> = []
+    let all = geom.Rect.empty()
+    for i in 0u64..layers.len() {
+        let b = if layers[i].full_box { text_box } else { vector.path_bounds(layers[i].path) }
+        let bb = geom.Rect.new(b.x, b.y, geom.max_f64(1.0, b.w), geom.max_f64(1.0, b.h))
+        boxes.push(bb)
+        all = all.union(bb)
+    }
+    let has_vmask = if n.ext is .Some(eb) && !eb.is_empty() {
+        if eb.view().vector_mask is .Some(vb) { !vb.is_empty() } else { false }
+    } else { false }
+    let single = layers.len() == 1u64
+    let outer = if has_vmask { text_box } else { all }
+    let root = doc.Node.new(geom.NodeId.none(), if single { .Vector } else { .Group }, "${n.name} (outlined)")
+    vector.place_box(mut root, n, outer)
+    rtp_copy_outline_appearance(mut root, n)
+    root.fill_opacity = 1.0f32
+    if single {
+        let l = layers[0u64]
+        let svd = doc.VectorData {}
+        w5_append_vd_shifted(mut svd, l.path, -outer.x, -outer.y)
+        root.vector = .Some(move svd)
+        root.fills = l.fills.clone()
+    }
+    let slot: Option<u64> = .None
+    for i in 0u64..d.nodes[pi].children.len() {
+        if d.nodes[pi].children[i] == n.id {
+            slot = .Some(if keep_orig { i + 1u64 } else { i })
+            break
+        }
+    }
+    let rid = d.add_node(par, move root)
+    if slot is .Some(ix) { let _ = d.reparent(rid, par, .Some(ix), false) }
+    if !single {
+        for i in 0u64..layers.len() {
+            let l = layers[i]
+            let b = boxes[i]
+            let svd = doc.VectorData {}
+            w5_append_vd_shifted(mut svd, l.path, -b.x, -b.y)
+            let vn = doc.Node.new(geom.NodeId.none(), .Vector, l.name)
+            vn.x = b.x - outer.x; vn.y = b.y - outer.y; vn.w = b.w; vn.h = b.h
+            vn.fills = l.fills.clone()
+            vn.opacity = l.opacity
+            if l.styled { vn.fill_style_id = n.fill_style_id }
+            vn.vector = .Some(move svd)
+            let _ = d.add_node(rid, move vn)
+        }
+    }
+    .Ok(rid)
+}
+
 @inline(never)
 priv fn rtp_thread_of(d: doc.Doc, id: geom.NodeId) -> doc.TextThread {
     if id.is_none() { return doc.TextThread {} }
@@ -1868,6 +2193,59 @@ priv fn rtp_exec_create_outlines(
     )
 }
 
+/// `vector.outline_stroke` on a text layer: queues the outline job that `text.create_outlines`
+/// uses, under the same font rules, and has it expand the strokes too.
+@inline(never)
+priv fn rtp_exec_outline_stroke(
+    canon: str,
+    p: std.json.DocNode,
+    id: geom.NodeId,
+    mut ctx: AgentCtx,
+    d: doc.Doc,
+    mut sessions: SessionStore,
+    dry_run: bool,
+) -> Result<CmdOut, RpcErr> {
+    w5_check_no_dup_keys(p)?
+    let .Some(ni) = d.idx_of(id) else { return .Err(not_found("Node not found: '${id.to_key()}'")) }
+    let keep_orig = !(w4_opt_bool(p, "replace")? ?? true)
+    let weight = match w4_opt_f64(p, "weight")? {
+        .Some(w) => geom.clamp_f64(w, 0.1, 512.0),
+        .None => 0.0,
+    }
+    if !keep_orig {
+        w4_check_node_unlocked(d.nodes[ni])?
+        if d.is_linked_instance_child(id) {
+            return .Err(refused("Cannot outline a linked child inside a component instance; detach the enclosing instance first"))
+        }
+    }
+    if w5_text_ext_outline_block(d.nodes[ni]) is .Some(reason) { return .Err(err_of("unsupported", reason)) }
+    let ids: Vec<geom.NodeId> = [id]
+    let hints: Vec<W5FontPolicy> = []
+    let (eligible, blocked) = w5_filter_outline_text_nodes(d, ids.view_of(), sessions.w5, hints.view_of())
+    if eligible.is_empty() {
+        let why = if blocked.is_empty() { "restricted font" } else { "'${blocked[0u64].0}' (${blocked[0u64].1})" }
+        return .Err(RpcErr {
+            code: "refused",
+            message: "Font license policy forbids converting $why to outlines.",
+            details_json: "{\"restricted_fonts\":${w5_encode_blocked_fonts_json(blocked.view_of())}}",
+            at: "id",
+            hint: "Replace the restricted or display-only font.",
+        })
+    }
+    let pj = std.bytes.Bytes.with_capacity(256u64)
+    pj.push_str("{\"op_base\":${worker_proto.OP_VECTOR_SFNT_BASE},\"ids\":")
+    w5_push_id_array(mut pj, ids.view_of())
+    pj.push_str(",\"keep_original\":"); push_bool_json(mut pj, keep_orig)
+    pj.push_str(",\"expand_strokes\":true,\"stroke_weight\":"); doc.push_json_f64(mut pj, weight)
+    pj.push_str(",\"enforce_font_policy\":true,\"allow_display_only\":false,\"skipped_fonts\":[]}")
+    let touched = capture_job_node_revs(d, ids.view_of())
+    w4_enqueue_or_dry(
+        mut ctx, mut sessions, d, canon, .Vector, .Edit, true,
+        "text_create_outlines", std.bytes.Bytes.into_str_lossy(move pj),
+        p, [], touched, [], dry_run, "\"eligible_count\":1,\"enforce_font_policy\":true",
+    )
+}
+
 @inline(never)
 priv fn rtp_exec_glyphs(
     canon: str,
@@ -2592,4 +2970,67 @@ test "w5_text_pro: on_path, area_type, thread cycle reject, wrap, adjust_letters
     let mn = d.nodes[d.idx_of(m_id) ?? 0u64]
     assert mn.kind is .Group && !mn.visible && mn.opacity == 0.5f32 && mn.fill_opacity == 0.75f32 && mn.blend is .Multiply && mn.clipped_to_below && mn.effects.len() == 1u64
     if mn.ext is .Some(me) { assert !me.view().printable && me.view().text_ext is .None } else { assert false }
+
+    // vector.outline_stroke on text queues an outline job under the same font rules.
+    let cat = fonts.FontCatalog.new()
+    sessions.w5.set_font_policy(W5FontPolicy {
+        family: "PdfEmbedded", fs_type: 2u16, display_only: true,
+        open_license: false, embed_policy: .EmbedNever,
+    })
+    let os_n = doc.Node.new(geom.NodeId.none(), .Text, "Ring")
+    os_n.x = 50.0; os_n.y = 60.0; os_n.w = 100.0; os_n.h = 100.0
+    os_n.text = .Some(doc.TextData { content: "O", style: doc.TextStyle { font_family: "Inter", font_size: 80.0 } })
+    os_n.fills.push(doc.Paint.solid(geom.Color.black()))
+    os_n.strokes.push(doc.Stroke.solid(geom.Color.white(), 4.0, .Outside))
+    os_n.strokes.push(doc.Stroke.solid(geom.Color.white(), 2.0, .Inside))
+    let os_id = d.add_node(page, move os_n)
+    let os_k = os_id.to_key()
+    let jobs0 = ctx.pending_jobs.len()
+    let r_os_dry = dispatch_rpc("{\"v\":1,\"id\":38,\"dry_run\":true,\"cmd\":\"vector.outline_stroke\",\"params\":{\"id\":\"$os_k\"}}", mut ctx, mut d, mut store, mut hist, mut snaps, mut cat, mut sessions)
+    assert r_os_dry.contains(r#""ok":true"#) && ctx.pending_jobs.len() == jobs0
+    let r_os_blk = dispatch_rpc("{\"v\":1,\"id\":39,\"cmd\":\"vector.outline_stroke\",\"params\":{\"id\":\"$kp\"}}", mut ctx, mut d, mut store, mut hist, mut snaps, mut cat, mut sessions)
+    assert r_os_blk.contains(r#""code":"refused""#) && ctx.pending_jobs.len() == jobs0
+    let r_os = dispatch_rpc("{\"v\":1,\"id\":40,\"cmd\":\"vector.outline_stroke\",\"params\":{\"id\":\"$os_k\",\"replace\":false,\"weight\":6}}", mut ctx, mut d, mut store, mut hist, mut snaps, mut cat, mut sessions)
+    assert r_os.contains(r#""job_id":"job_"#) && ctx.pending_jobs.len() == jobs0 + 1u64
+    let os_pj = ctx.pending_jobs[jobs0].params_json.clone()
+    assert os_pj.contains(r#""expand_strokes":true"#) && os_pj.contains(r#""keep_original":true"#) && os_pj.contains(r#""stroke_weight":6"#)
+    assert d.nodes[d.idx_of(os_id) ?? 0u64].kind is .Text
+
+    // The outside stroke goes under the kept fill and the inside stroke over it.
+    let ring = vector.parse_svg_d("M 10 10 L 90 10 L 90 90 L 10 90 Z M 30 30 L 30 70 L 70 70 L 70 30 Z")
+    let osn = d.nodes[d.idx_of(os_id) ?? 0u64].clone()
+    let ostd = osn.text ?? doc.TextData {}
+    let .Ok(og) = w5_insert_outlined_text_strokes(mut d, osn, ostd, [("", ring.clone())], false, 0.0) else { assert false; return }
+    let ogn = d.nodes[d.idx_of(og) ?? 0u64].clone()
+    assert ogn.kind is .Group && ogn.children.len() == 3u64
+    assert geom.approx_eq(ogn.x, 56.0, 0.1) && geom.approx_eq(ogn.w, 88.0, 0.1)
+    let o_out = d.nodes[d.idx_of(ogn.children[0u64]) ?? 0u64]
+    let o_fill = d.nodes[d.idx_of(ogn.children[1u64]) ?? 0u64]
+    let o_in = d.nodes[d.idx_of(ogn.children[2u64]) ?? 0u64]
+    assert o_out.name == "Stroke 1" && o_fill.name == "Fill" && o_in.name == "Stroke 2"
+    assert geom.approx_eq(o_fill.x, 4.0, 0.1) && geom.approx_eq(o_fill.w, 80.0, 0.1) && o_fill.strokes.is_empty()
+    assert geom.approx_eq(o_in.w, 80.0, 0.1)
+    if o_out.vector is .Some(ov) {
+        // Just outside the ring and just inside its counter are covered; the ring itself is not.
+        assert vector.point_in_path(ov, geom.Pt.new(2.0, 44.0), 0.1) && vector.point_in_path(ov, geom.Pt.new(26.0, 44.0), 0.1)
+        assert !vector.point_in_path(ov, geom.Pt.new(14.0, 44.0), 0.1)
+    } else { assert false }
+
+    // Long text expands in clusters and keeps each counter; with no fill only the stroke is left.
+    let many = doc.VectorData {}
+    for i in 0u64..120u64 {
+        let ox = (i % 20u64).to_f64() * 100.0
+        let oy = (i / 20u64).to_f64() * 100.0
+        w5_append_vd_shifted(mut many, ring, ox, oy)
+    }
+    let bare = osn.clone()
+    bare.fills.clear()
+    bare.strokes = [doc.Stroke.solid(geom.Color.white(), 4.0, .Outside)]
+    let .Ok(ov_id) = w5_insert_outlined_text_strokes(mut d, bare, ostd, [("", many)], false, 0.0) else { assert false; return }
+    let ovn = d.nodes[d.idx_of(ov_id) ?? 0u64]
+    assert ovn.kind is .Vector
+    if ovn.vector is .Some(ov) {
+        assert vector.point_in_path(ov, geom.Pt.new(1926.0, 544.0), 0.1)
+        assert !vector.point_in_path(ov, geom.Pt.new(1914.0, 544.0), 0.1)
+    } else { assert false }
 }
