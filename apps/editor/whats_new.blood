@@ -168,6 +168,7 @@ pub fn whats_new_items() -> Vec<WhatsNewItem> {
 /// Newest first, one or two lines each at 240px.
 pub fn whats_new_fixes() -> Vec<str> {
     [
+        "Panning with the middle mouse button on Linux no longer pastes text.",
         "On Windows and Linux, Ctrl+G groups layers and shortcuts show Ctrl, Alt, and Shift.",
         "Layout guides, Pixel preview, Tidy up, and Use as mask have working shortcuts on Windows and Linux.",
         "Imported .fig files keep the text, visibility, and slot content set on each instance.",
