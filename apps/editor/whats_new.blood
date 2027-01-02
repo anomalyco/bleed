@@ -168,6 +168,8 @@ pub fn whats_new_items() -> Vec<WhatsNewItem> {
 /// Newest first, one or two lines each at 240px.
 pub fn whats_new_fixes() -> Vec<str> {
     [
+        "Outline stroke works on text, turning it and its strokes into vector shapes.",
+        "Fixed a blank canvas on some Linux computers, including laptops with two graphics cards.",
         "Bind variables to size, spacing, text, and other values in the design panel. Type = in a field to pick one.",
         "Resizing a sidebar follows the pointer, even after you drag past its limit.",
         "On phones, the editor page no longer zooms in and gets stuck when you tap a text field.",
