@@ -4739,6 +4739,7 @@ priv fn tl_handle_up(
                         let sub = up_collect_subtree_ids(a.d, a.selection[i])
                         for j in 0u64..sub.len() { all_created.push(sub[j]) }
                     }
+                    vb_detach_moved(mut a.d, a.selection.view_of())
                     up_record_created(mut a, "Duplicate & move", all_created.view_of())
                     up_set_last_undo_sel(mut a, ts.alt_orig_sel.view_of())
                     if ts.start_bounds.is_valid() {
@@ -4789,9 +4790,10 @@ priv fn tl_handle_up(
                     .GradHandle => "Edit gradient",
                     _ => "Resize",
                 }
+                let before = std.mem.replace(mut ts.before_nodes, [])
+                vb_detach_drifted(mut a.d, before.view_of())
                 let gp: Vec<geom.NodeId> = []
                 let _ = a.d.sync_all_instances_ex(mut gp)
-                let before = std.mem.replace(mut ts.before_nodes, [])
                 record_doc_undo(mut a, lbl, before)
                 layout.layout_page(mut a.d, a.page_id)
                 for gi in 0u64..gp.len() {

@@ -2064,37 +2064,52 @@ priv fn rpc_color_token_key(p: std.json.DocNode) -> Option<str> {
 
 priv const RPC_VALID_BIND_PROPS: str = "fill, stroke, color, text_color, gradient_stop, stroke_gradient_stop, span_color, text, font_family, visible, opacity, radius, radius_tl, radius_tr, radius_br, radius_bl, gap, row_gap, pad, pad_x, pad_y, pad_top, pad_right, pad_bottom, pad_left, w, h, min_w, max_w, min_h, max_h, x, y, rotation, stroke_weight, font_size, font_weight, line_height, letter_spacing, para_spacing"
 
-priv fn rpc_is_valid_bind_prop(prop: str) -> bool {
+/// Maps a lowercased `token.bind` property name or alias to its canonical key, or `""` if unsupported.
+pub fn canon_bind_prop(prop: str) -> str {
     match prop {
-        "fill" | "stroke" | "color" | "text_color" | "text-color" |
-        "text" | "content" | "characters" | "font_family" |
-        "visible" | "visibility" |
-        "gap" | "item_spacing" | "col_gap" |
-        "row_gap" | "cross_gap" | "counter_axis_spacing" |
-        "radius" | "corner_radius" | "radii" |
-        "tl" | "radius_tl" | "top_left_radius" |
-        "tr" | "radius_tr" | "top_right_radius" |
-        "br" | "radius_br" | "bottom_right_radius" |
-        "bl" | "radius_bl" | "bottom_left_radius" |
-        "pad" | "padding" |
-        "pad_x" | "padding_x" | "pad_h" | "padding_horizontal" |
-        "pad_y" | "padding_y" | "pad_v" | "padding_vertical" |
-        "pad_top" | "padding_top" |
-        "pad_right" | "padding_right" |
-        "pad_bottom" | "padding_bottom" |
-        "pad_left" | "padding_left" |
-        "w" | "width" | "h" | "height" |
-        "min_w" | "min_width" | "max_w" | "max_width" |
-        "min_h" | "min_height" | "max_h" | "max_height" |
-        "x" | "y" | "rotation" | "opacity" |
-        "stroke_weight" | "stroke_width" |
-        "font_size" | "font_weight" | "line_height" |
-        "letter_spacing" | "para_spacing" | "paragraph_spacing" => true,
-        _ => false,
+        "fill" => "fill",
+        "stroke" => "stroke",
+        "color" | "text_color" | "text-color" => "color",
+        "text" | "content" | "characters" => "text",
+        "font_family" => "font_family",
+        "visible" | "visibility" => "visible",
+        "gap" | "item_spacing" | "col_gap" => "gap",
+        "row_gap" | "cross_gap" | "counter_axis_spacing" => "row_gap",
+        "radius" | "corner_radius" | "radii" => "radius",
+        "tl" | "radius_tl" | "top_left_radius" => "radius_tl",
+        "tr" | "radius_tr" | "top_right_radius" => "radius_tr",
+        "br" | "radius_br" | "bottom_right_radius" => "radius_br",
+        "bl" | "radius_bl" | "bottom_left_radius" => "radius_bl",
+        "pad" | "padding" => "pad",
+        "pad_x" | "padding_x" | "pad_h" | "padding_horizontal" => "pad_x",
+        "pad_y" | "padding_y" | "pad_v" | "padding_vertical" => "pad_y",
+        "pad_top" | "padding_top" => "pad_top",
+        "pad_right" | "padding_right" => "pad_right",
+        "pad_bottom" | "padding_bottom" => "pad_bottom",
+        "pad_left" | "padding_left" => "pad_left",
+        "w" | "width" => "w",
+        "h" | "height" => "h",
+        "min_w" | "min_width" => "min_w",
+        "max_w" | "max_width" => "max_w",
+        "min_h" | "min_height" => "min_h",
+        "max_h" | "max_height" => "max_h",
+        "x" => "x",
+        "y" => "y",
+        "rotation" => "rotation",
+        "opacity" => "opacity",
+        "stroke_weight" | "stroke_width" => "stroke_weight",
+        "font_size" => "font_size",
+        "font_weight" => "font_weight",
+        "line_height" => "line_height",
+        "letter_spacing" => "letter_spacing",
+        "para_spacing" | "paragraph_spacing" => "para_spacing",
+        _ => "",
     }
 }
 
-priv fn rpc_set_binding_entry(mut bs: Vec<doc.VarBinding>, key: str, vid: geom.NodeId) {
+priv fn rpc_is_valid_bind_prop(prop: str) -> bool { !canon_bind_prop(prop).is_empty() }
+
+pub fn rpc_set_binding_entry(mut bs: Vec<doc.VarBinding>, key: str, vid: geom.NodeId) {
     for i in 0u64..bs.len() {
         if bs[i].prop == key {
             bs[i].var_id = vid
@@ -2108,7 +2123,7 @@ priv fn rpc_set_binding_entry(mut bs: Vec<doc.VarBinding>, key: str, vid: geom.N
 /// node properties (excluding gradient-stop and span bindings). Returns `true` when
 /// geometry/layout/text metrics changed; callers finish remaining scalar props via
 /// `Doc.apply_variable_bindings` or `Doc.apply_variable_bindings_range`.
-priv fn rpc_bind_simple_prop_on_node(
+pub fn rpc_bind_simple_prop_on_node(
     mut d: doc.Doc,
     mut n: doc.Node,
     ctx_id: geom.NodeId,

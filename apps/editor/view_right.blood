@@ -116,20 +116,64 @@ priv fn vr_tabrow(a: App, mut v: web.View<Msg>) {
 
 // ── Shared pieces ────────────────────────────────────────────────────────────
 
-/// A number field bound to one `NumField`. A `lead` of one or two letters is a label, longer is an
-/// icon name.
-priv fn vr_num(a: App, mut v: web.View<Msg>, id: str, lead: str, value: str, mixed: bool, aria: str, suffix: str, f: NumField) {
+/// Shared `NumField` renderer with variable-binding trigger and bound chip support.
+priv fn vr_num_ex(
+    a: App, mut v: web.View<Msg>, id: str, lead: str, value: str, mixed: bool,
+    aria: str, suffix: str, f: NumField, mode: str, on_mode: Option<Msg>,
+    placeholder: str, compact: bool, scrub: bool,
+) {
     let letter = lead.len() <= 2u64
+    let st = vb_num_state(a, f)
+    let bound = st.is_bound()
+    let open_msg: Option<Msg> = if (bound && st.can_edit) || st.can_offer {
+        .Some(.OpenPopover(.VarBind { target: st.target, idx: 0u32 }))
+    } else { .None }
+    let det_msg: Option<Msg> = if bound && st.can_edit { .Some(.DetachVar(st.target)) } else { .None }
+    let key_msg: Option<Msg> = if bound && st.can_edit { .Some(.VarChipKeyDown(st.target)) } else { .None }
+    let inside = vs_unit_inside(f, suffix)
     uikit.num_field(mut v, id, value, aria,
         label: if letter { lead.clone() } else { "" },
         icon: if letter { "" } else { lead.clone() },
-        unit: if vs_unit_inside(f, suffix) { suffix.clone() } else { "" },
-        suffix: if vs_unit_inside(f, suffix) { "" } else { suffix.clone() },
+        unit: if inside { suffix.clone() } else { "" },
+        suffix: if inside { "" } else { suffix.clone() },
         mixed: mixed,
-        scrubbing: a.ui_drag.kind == 4u32 && a.ui_drag.field == f,
-        on_scrub: .Some(.StartScrub(f)),
+        placeholder: placeholder.clone(),
+        mode: mode.clone(),
+        on_mode: on_mode,
+        scrubbing: scrub && a.ui_drag.kind == 4u32 && a.ui_drag.field == f,
+        on_scrub: if scrub { .Some(.StartScrub(f)) } else { .None },
         on_change: .Some(.CommitNum(f)),
-        on_keydown: .Some(.KeyNum(f)))
+        on_keydown: .Some(.KeyNum(f)),
+        on_var: open_msg,
+        var_open: st.open,
+        var_name: st.name.clone(),
+        var_tip: st.tip.clone(),
+        var_mixed: st.mixed,
+        var_compact: compact,
+        on_var_detach: det_msg,
+        on_var_key: key_msg)
+}
+
+/// Renders a standalone bound variable chip field (for non-numeric or select-backed properties).
+priv fn vr_var_chip(mut v: web.View<Msg>, id: str, aria: str, st: VbField, show_val: bool) {
+    let open_msg: Option<Msg> = if st.can_edit { .Some(.OpenPopover(.VarBind { target: st.target, idx: 0u32 })) } else { .None }
+    let det_msg: Option<Msg> = if st.can_edit { .Some(.DetachVar(st.target)) } else { .None }
+    let key_msg: Option<Msg> = if st.can_edit { .Some(.VarChipKeyDown(st.target)) } else { .None }
+    uikit.num_field(mut v, id, "", aria,
+        on_var: open_msg,
+        var_open: st.open,
+        var_name: st.name.clone(),
+        var_val: if show_val && !st.mixed { st.value.clone() } else { "" },
+        var_tip: st.tip.clone(),
+        var_mixed: st.mixed,
+        on_var_detach: det_msg,
+        on_var_key: key_msg)
+}
+
+/// A number field bound to one `NumField`. A `lead` of one or two letters is a label, longer is an
+/// icon name.
+priv fn vr_num(a: App, mut v: web.View<Msg>, id: str, lead: str, value: str, mixed: bool, aria: str, suffix: str, f: NumField) {
+    vr_num_ex(a, mut v, id, lead, value, mixed, aria, suffix, f, "", .None, "", false, true)
 }
 
 /// The first layer's value, and whether any other selected layer has a different one.
@@ -203,13 +247,6 @@ priv fn vr_var_name(a: App, id: geom.NodeId) -> str {
     ""
 }
 
-/// The variable bound to a property of this layer, if any.
-priv fn vr_bound(a: App, ni: u64, prop: str) -> str {
-    for i in 0u64..a.d.nodes[ni].bindings.len() {
-        if a.d.nodes[ni].bindings[i].prop == prop { return vr_var_name(a, a.d.nodes[ni].bindings[i].var_id) }
-    }
-    ""
-}
 
 priv fn vr_paint_name(a: App, p: doc.Paint) -> str {
     match p.kind {
@@ -493,15 +530,8 @@ priv fn vr_size_field(a: App, mut v: web.View<Msg>, ni: u64, wide: bool) {
     let sizing = if wide { n.layout.sizing_w } else { n.layout.sizing_h }
     // The Hug or Fill tag sets the side back to a fixed size.
     let reset: Msg = if wide { .SetSizingW(.Fixed) } else { .SetSizingH(.Fixed) }
-    uikit.num_field(mut v, if wide { "w" } else { "h" }, vr_n(x), if wide { "Width" } else { "Height" },
-        label: if wide { "W" } else { "H" },
-        mixed: mixed,
-        mode: vr_sizing_tag(sizing),
-        on_mode: .Some(reset),
-        scrubbing: a.ui_drag.kind == 4u32 && a.ui_drag.field == f,
-        on_scrub: .Some(.StartScrub(f)),
-        on_change: .Some(.CommitNum(f)),
-        on_keydown: .Some(.KeyNum(f)))
+    vr_num_ex(a, mut v, if wide { "w" } else { "h" }, if wide { "W" } else { "H" }, vr_n(x), mixed,
+        if wide { "Width" } else { "Height" }, "", f, vr_sizing_tag(sizing), .Some(reset), "", false, true)
 }
 
 priv fn vr_sizing_seg(mut v: web.View<Msg>, label: str, s: doc.Sizing, can_hug: bool, can_fill: bool, wide: bool) {
@@ -572,15 +602,41 @@ priv fn vr_layout(a: App, mut v: web.View<Msg>, ni: u64) {
 priv fn vr_limits(a: App, mut v: web.View<Msg>, ni: u64) {
     let l = a.d.nodes[ni].layout
     uikit.row(mut v, .Four, true) { v =>
-        uikit.cell(mut v, "Min W") { v => vr_limit(mut v, "min-w", "Minimum width", l.has_min_w, l.min_w, .MinW) }
-        uikit.cell(mut v, "Max W") { v => vr_limit(mut v, "max-w", "Maximum width", l.has_max_w, l.max_w, .MaxW) }
-        uikit.cell(mut v, "Min H") { v => vr_limit(mut v, "min-h", "Minimum height", l.has_min_h, l.min_h, .MinH) }
-        uikit.cell(mut v, "Max H") { v => vr_limit(mut v, "max-h", "Maximum height", l.has_max_h, l.max_h, .MaxH) }
+        vr_compact_cell(a, mut v, "Min W", "min-w", "Minimum width", if l.has_min_w { vr_n(l.min_w) } else { "" }, "–", .MinW)
+        vr_compact_cell(a, mut v, "Max W", "max-w", "Maximum width", if l.has_max_w { vr_n(l.max_w) } else { "" }, "–", .MaxW)
+        vr_compact_cell(a, mut v, "Min H", "min-h", "Minimum height", if l.has_min_h { vr_n(l.min_h) } else { "" }, "–", .MinH)
+        vr_compact_cell(a, mut v, "Max H", "max-h", "Maximum height", if l.has_max_h { vr_n(l.max_h) } else { "" }, "–", .MaxH)
     }
 }
 
-priv fn vr_limit(mut v: web.View<Msg>, id: str, aria: str, on: bool, x: f64, f: NumField) {
-    uikit.num_field(mut v, id, if on { vr_n(x) } else { "" }, aria, placeholder: "–", on_change: .Some(.CommitNum(f)), on_keydown: .Some(.KeyNum(f)))
+/// A four-up cell. Its "Apply variable" trigger waits at the right end of the row's label line
+/// while the field is being edited, so neither the label nor the number is cut short.
+priv fn vr_compact_cell(a: App, mut v: web.View<Msg>, label: str, id: str, aria: str, value: str, placeholder: str, f: NumField) {
+    let st = vb_num_state(a, f)
+    if st.is_bound() || !st.can_offer {
+        uikit.cell(mut v, label) { v =>
+            vr_num_ex(a, mut v, id, "", value, false, aria, "", f, "", .None, placeholder, true, false)
+        }
+        return
+    }
+    v.div { v =>
+        v.class("bd-cell")
+        if st.open { v.data("var-open", "true") }
+        uikit.sublabel(mut v, label)
+        vr_num_ex(a, mut v, id, "", value, false, aria, "", f, "", .None, placeholder, true, false)
+        v.button { v =>
+            v.type_attr("button")
+            v.class("bd-field-var bd-cell-var")
+            v.tabindex("-1")
+            v.aria_label("Apply variable to $aria")
+            v.data("tip", "Apply variable")
+            v.data("kbd", "=")
+            v.aria("haspopup", "dialog")
+            v.aria("expanded", vr_tf(st.open))
+            v.on_click(.OpenPopover(.VarBind { target: st.target, idx: 0u32 }))
+            uikit.icon16(mut v, "variable-bind")
+        }
+    }
 }
 
 priv fn vr_auto_layout(a: App, mut v: web.View<Msg>, ni: u64) {
@@ -607,13 +663,13 @@ priv fn vr_auto_layout(a: App, mut v: web.View<Msg>, ni: u64) {
             if l.mode is .Wrap { vr_num(a, mut v, "cross-gap", "gap-v", vr_n(l.cross_gap), false, "Gap between lines", "", .CrossGap) }
         }
     }
-    let split = a.indep_pad || l.pad.left != l.pad.right || l.pad.top != l.pad.bottom
+    let split = a.indep_pad || l.pad.left != l.pad.right || l.pad.top != l.pad.bottom || vb_pad_mixed_sides(a.d, a.d.nodes[ni])
     if split {
         uikit.row(mut v, .Four, true) { v =>
-            uikit.cell(mut v, "Left") { v => vr_side(mut v, "pad-left", "Left padding", l.pad.left, .PadLeft) }
-            uikit.cell(mut v, "Top") { v => vr_side(mut v, "pad-top", "Top padding", l.pad.top, .PadTop) }
-            uikit.cell(mut v, "Right") { v => vr_side(mut v, "pad-right", "Right padding", l.pad.right, .PadRight) }
-            uikit.cell(mut v, "Bottom") { v => vr_side(mut v, "pad-bottom", "Bottom padding", l.pad.bottom, .PadBottom) }
+            vr_compact_cell(a, mut v, "Left", "pad-left", "Left padding", vr_n(l.pad.left), "", .PadLeft)
+            vr_compact_cell(a, mut v, "Top", "pad-top", "Top padding", vr_n(l.pad.top), "", .PadTop)
+            vr_compact_cell(a, mut v, "Right", "pad-right", "Right padding", vr_n(l.pad.right), "", .PadRight)
+            vr_compact_cell(a, mut v, "Bottom", "pad-bottom", "Bottom padding", vr_n(l.pad.bottom), "", .PadBottom)
             uikit.icon_btn(mut v, "pad-sides", "Padding per side", .ToggleIndependentPad, pressed: .Some(true))
         }
     } else {
@@ -628,8 +684,8 @@ priv fn vr_auto_layout(a: App, mut v: web.View<Msg>, ni: u64) {
 }
 
 /// A narrow field with no label slot, for the four-column rows.
-priv fn vr_side(mut v: web.View<Msg>, id: str, aria: str, x: f64, f: NumField) {
-    uikit.num_field(mut v, id, vr_n(x), aria, on_change: .Some(.CommitNum(f)), on_keydown: .Some(.KeyNum(f)))
+priv fn vr_side(a: App, mut v: web.View<Msg>, id: str, aria: str, x: f64, f: NumField) {
+    vr_num_ex(a, mut v, id, "", vr_n(x), false, aria, "", f, "", .None, "", true, false)
 }
 
 /// A main component's properties. For an instance, the component it comes from and its own values.
@@ -725,11 +781,15 @@ priv fn vr_appearance(a: App, mut v: web.View<Msg>, ni: u64) {
     let plain = n.blend is .PassThrough || n.blend is .Normal
     let r = n.radii
     let corners = match n.kind { .Rect | .Frame | .Component | .ComponentSet | .Instance | .Section | .Shader | .Code | .Pixel => true, _ => false }
-    let split = corners && (a.indep_radii || !r.is_uniform())
-    let bound = vr_bound(a, ni, "radius")
+    let split = corners && (a.indep_radii || !r.is_uniform() || vb_radius_mixed_sides(a.d, n))
+    let vis_st = vb_field_state(a, VB_VISIBLE)
     // Fades the layer's own paint and leaves its effects alone, so it only matters with effects.
     let fills = !n.effects.is_empty() || n.fill_opacity < 0.999f32
     uikit.section(mut v, "Appearance", { v =>
+        if vis_st.can_offer || vis_st.is_bound() {
+            uikit.icon_btn(mut v, "variable-bind", "Apply variable to visibility", .OpenPopover(.VarBind { target: VB_VISIBLE, idx: 0u32 }),
+                expanded: .Some(vis_st.open), disabled: !vis_st.can_edit, muted: !vis_st.is_bound(), accent: vis_st.is_bound(), tooltip: "Visibility variable")
+        }
         uikit.icon_btn(mut v, if n.visible { "eye" } else { "eye-off" }, if n.visible { "Hide" } else { "Show" }, .ToggleLayerVisible(n.id), shortcut: "⇧⌘H")
         uikit.icon_btn(mut v, "sliders", "Blend If", .OpenPopover(.BlendIf), expanded: .Some(a.popover is .BlendIf), accent: n.blend_if.is_active())
         uikit.icon_btn(mut v, "blend-mode", "Blend mode", .OpenMenu(.BlendMode), expanded: .Some(a.menu is .BlendMode), accent: !plain)
@@ -737,7 +797,7 @@ priv fn vr_appearance(a: App, mut v: web.View<Msg>, ni: u64) {
         uikit.row_2_1(mut v, labeled: true) { v =>
             uikit.cell(mut v, "Opacity") { v => vr_mixed(a, mut v, ni, "opacity", "opacity", "Opacity", "%", .Opacity, { m => m.opacity.to_f64() * 100.0 }) }
             if vr_has_radius(n.kind) {
-                uikit.cell(mut v, if bound.is_empty() { "Corner radius" } else { bound }) { v =>
+                uikit.cell(mut v, "Corner radius") { v =>
                     if split { vr_num(a, mut v, "radius", "radius", vr_n(r.tl), !r.is_uniform(), "Corner radius", "", .Radius) }
                     else { vr_mixed(a, mut v, ni, "radius", "radius", "Corner radius", "", .Radius, { m => m.radii.tl }) }
                 }
@@ -749,10 +809,10 @@ priv fn vr_appearance(a: App, mut v: web.View<Msg>, ni: u64) {
         if fills && vr_has_radius(n.kind) { uikit.row_2(mut v, labeled: true) { v => vr_fill_opacity(a, mut v, ni) } }
         if split {
             uikit.row(mut v, .Four, true) { v =>
-                uikit.cell(mut v, "TL") { v => vr_side(mut v, "radius-tl", "Top left radius", r.tl, .RadiusTl) }
-                uikit.cell(mut v, "TR") { v => vr_side(mut v, "radius-tr", "Top right radius", r.tr, .RadiusTr) }
-                uikit.cell(mut v, "BR") { v => vr_side(mut v, "radius-br", "Bottom right radius", r.br, .RadiusBr) }
-                uikit.cell(mut v, "BL") { v => vr_side(mut v, "radius-bl", "Bottom left radius", r.bl, .RadiusBl) }
+                vr_compact_cell(a, mut v, "TL", "radius-tl", "Top left radius", vr_n(r.tl), "", .RadiusTl)
+                vr_compact_cell(a, mut v, "TR", "radius-tr", "Top right radius", vr_n(r.tr), "", .RadiusTr)
+                vr_compact_cell(a, mut v, "BR", "radius-br", "Bottom right radius", vr_n(r.br), "", .RadiusBr)
+                vr_compact_cell(a, mut v, "BL", "radius-bl", "Bottom left radius", vr_n(r.bl), "", .RadiusBl)
                 uikit.icon_btn(mut v, "corner-smooth", "Corner smoothing", .OpenPopover(.CornerSmooth), expanded: .Some(a.popover is .CornerSmooth), accent: r.smoothing > 0.0)
             }
         }
@@ -760,6 +820,12 @@ priv fn vr_appearance(a: App, mut v: web.View<Msg>, ni: u64) {
             uikit.row(mut v, .Pair, false) { v =>
                 vr_label(mut v, "Blend")
                 uikit.select_btn(mut v, n.blend.label(), "Blend mode", .OpenMenu(.BlendMode), expanded: a.menu is .BlendMode)
+            }
+        }
+        if vis_st.is_bound() {
+            uikit.row(mut v, .Pair, false) { v =>
+                vr_label(mut v, "Visibility")
+                vr_var_chip(mut v, "visible", "Visibility", vis_st, false)
             }
         }
     }
@@ -875,6 +941,8 @@ pub fn text_weight_state(a: App, ni: u64) -> (u16, bool) {
 
 /// The family's own weights. Unlike other selects this one sends the weight, not its place.
 priv fn vr_weight_select(a: App, mut v: web.View<Msg>, s: doc.TextStyle, weight: u16, mixed: bool) {
+    let fw_st = vb_field_state(a, VB_FONT_WEIGHT)
+    if fw_st.is_bound() { vr_var_chip(mut v, "font-weight", "Font weight", fw_st, false); return }
     let list: Vec<u16> = [400u16, 700u16]
     if a.fonts.find_by_name(s.font_family) is .Some(at) {
         if !a.fonts.entries[at].weights.is_empty() { list = a.fonts.entries[at].weights.clone() }
@@ -906,6 +974,18 @@ priv fn vr_weight_select(a: App, mut v: web.View<Msg>, s: doc.TextStyle, weight:
                 v.prop_bool("selected", true)
                 v.text("Mixed")
             }
+        }
+    }
+    if fw_st.can_offer {
+        v.button { v =>
+            v.type_attr("button")
+            v.class("bd-field-var")
+            v.aria_label("Apply variable to Font weight")
+            v.data("tip", "Apply variable")
+            v.aria("haspopup", "dialog")
+            v.aria("expanded", vr_tf(fw_st.open))
+            v.on_click(.OpenPopover(.VarBind { target: VB_FONT_WEIGHT, idx: 0u32 }))
+            uikit.icon16(mut v, "variable-bind")
         }
     }
     uikit.icon_cls(mut v, "chevron-down", 24u32, "bd-select-caret")
@@ -944,10 +1024,31 @@ priv fn vr_text(a: App, mut v: web.View<Msg>, ni: u64) {
     let s = t.style
     let (w_now, w_mixed) = text_weight_state(a, ni)
     let style_name = vr_style_name(a, a.d.nodes[ni].text_style_id)
-    uikit.section(mut v, "Typography", { v => vr_styles_btn(mut v) }) { v =>
+    let txt_st = vb_field_state(a, VB_TEXT)
+    let ff_st = vb_field_state(a, VB_FONT_FAMILY)
+    uikit.section(mut v, "Typography", { v =>
+        if txt_st.can_offer || txt_st.is_bound() {
+            uikit.icon_btn(mut v, "variable-bind", "Apply variable to text", .OpenPopover(.VarBind { target: VB_TEXT, idx: 0u32 }),
+                expanded: .Some(txt_st.open), disabled: !txt_st.can_edit, muted: !txt_st.is_bound(), accent: txt_st.is_bound(), tooltip: "Text variable")
+        }
+        vr_styles_btn(mut v)
+    }) { v =>
         vr_style_pill(a, mut v, style_name)
+        if txt_st.is_bound() {
+            uikit.row(mut v, .One, true) { v =>
+                uikit.cell(mut v, "Content") { v => vr_var_chip(mut v, "text-content", "Text content", txt_st, true) }
+            }
+        }
         uikit.row(mut v, .One, false) { v =>
-            uikit.select_btn(mut v, s.font_family, "Font", .OpenFontPicker, expanded: a.popover is .FontPicker, family: vr_css_family(s.font_family), id: "font-family")
+            if ff_st.is_bound() {
+                vr_var_chip(mut v, "font-family", "Font family", ff_st, true)
+            } else {
+                uikit.select_btn(mut v, s.font_family, "Font", .OpenFontPicker, expanded: a.popover is .FontPicker, family: vr_css_family(s.font_family), id: "font-family")
+                if ff_st.can_offer {
+                    uikit.icon_btn(mut v, "variable-bind", "Apply variable to font family", .OpenPopover(.VarBind { target: VB_FONT_FAMILY, idx: 0u32 }),
+                        expanded: .Some(ff_st.open), muted: true, tooltip: "Apply variable")
+                }
+            }
         }
         uikit.row_2(mut v) { v =>
             vr_weight_select(a, mut v, s, w_now, w_mixed)
@@ -1239,10 +1340,10 @@ priv fn vr_stroke(a: App, mut v: web.View<Msg>, ni: u64) {
         if boxy {
             if s.per_side {
                 uikit.row(mut v, .Four, true) { v =>
-                    uikit.cell(mut v, "Left") { v => vr_side(mut v, "stroke-left", "Left stroke", s.sides.left, .StrokeLeft { idx: 0u32 }) }
-                    uikit.cell(mut v, "Top") { v => vr_side(mut v, "stroke-top", "Top stroke", s.sides.top, .StrokeTop { idx: 0u32 }) }
-                    uikit.cell(mut v, "Right") { v => vr_side(mut v, "stroke-right", "Right stroke", s.sides.right, .StrokeRight { idx: 0u32 }) }
-                    uikit.cell(mut v, "Bottom") { v => vr_side(mut v, "stroke-bottom", "Bottom stroke", s.sides.bottom, .StrokeBottom { idx: 0u32 }) }
+                    uikit.cell(mut v, "Left") { v => vr_side(a, mut v, "stroke-left", "Left stroke", s.sides.left, .StrokeLeft { idx: 0u32 }) }
+                    uikit.cell(mut v, "Top") { v => vr_side(a, mut v, "stroke-top", "Top stroke", s.sides.top, .StrokeTop { idx: 0u32 }) }
+                    uikit.cell(mut v, "Right") { v => vr_side(a, mut v, "stroke-right", "Right stroke", s.sides.right, .StrokeRight { idx: 0u32 }) }
+                    uikit.cell(mut v, "Bottom") { v => vr_side(a, mut v, "stroke-bottom", "Bottom stroke", s.sides.bottom, .StrokeBottom { idx: 0u32 }) }
                 }
             }
             uikit.row_full(mut v) { v => uikit.check(mut v, "Weight per side", uikit.checked(s.per_side), .TogglePerSideStroke(0u32)) }

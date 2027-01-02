@@ -171,6 +171,20 @@ pub struct FieldOptions<Msg> {
     pub on_keydown: Option<Msg> = .None
     pub on_focus: Option<Msg> = .None
     pub on_blur: Option<Msg> = .None
+    /// Opens the variable picker (shown on hover/focus when unbound, or on clicking the chip).
+    pub on_var: Option<Msg> = .None
+    pub var_open: bool = false
+    /// Bound variable name (or "Mixed"); replaces the editable input with a chip.
+    pub var_name: str = ""
+    /// Optional resolved value shown beside the chip name when there is room.
+    pub var_val: str = ""
+    /// Tooltip for the bound variable chip.
+    pub var_tip: str = ""
+    pub var_mixed: bool = false
+    /// Compact icon-only chip for narrow four-up rows.
+    pub var_compact: bool = false
+    pub on_var_detach: Option<Msg> = .None
+    pub on_var_key: Option<Msg> = .None
 }
 
 pub fn field_options<Msg>() -> FieldOptions<Msg> { FieldOptions { label: "" } }
@@ -209,7 +223,10 @@ priv fn field_shell<Msg: std.Copy + std.Storable>(mut v: web.View<Msg>, id: str,
     v.div { v =>
         v.class("bd-field")
         attr_if(mut v, "data-field", id)
-        if o.mixed { v.data("mixed", "true") }
+        if o.mixed || o.var_mixed { v.data("mixed", "true") }
+        if !o.var_name.is_empty() { v.data("bound", "true") }
+        if o.var_compact { v.data("compact", "true") }
+        if o.var_open { v.data("var-open", "true") }
         if o.scrubbing { v.data("scrubbing", "true") }
         if o.align_right { v.data("align", "right") }
         if o.large { v.data("size", "lg") }
@@ -222,14 +239,14 @@ priv fn field_label<Msg: std.Copy + std.Storable>(mut v: web.View<Msg>, o: Field
     v.span { v =>
         v.class("bd-field-label")
         v.aria_hidden()
-        if o.on_scrub.is_none() || o.disabled { v.data("scrub", "false") }
+        if o.on_scrub.is_none() || o.disabled || !o.var_name.is_empty() { v.data("scrub", "false") }
         else { bind_opt(mut v, web.EVENT_POINTER_DOWN, o.on_scrub) }
         if o.icon.is_empty() { v.text(o.label) } else { icon(mut v, o.icon, icon_native_size(o.icon)) }
     }
 }
 
 /// The 24px number field. `id` is the stable `data-field` name; reach the input with
-/// `[data-field="x"] .bd-input`.
+/// `[data-field="x"] .bd-input`. When `var_name` is set, renders a bound variable chip instead.
 pub fn num_field<Msg: std.Copy + std.Storable>(
     mut v: web.View<Msg>,
     id: str,
@@ -239,7 +256,66 @@ pub fn num_field<Msg: std.Copy + std.Storable>(
 ) {
     field_shell(mut v, id, o) { v =>
         field_label(mut v, o)
+        if !o.var_name.is_empty() {
+            let can_open = !o.disabled && o.on_var.is_some()
+            let tip = if o.var_tip.is_empty() { o.var_name } else { o.var_tip }
+            v.div { v =>
+                v.class("bd-var bd-var-chip")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("bd-var-btn")
+                    v.aria_label(if o.var_mixed { "$aria_label, mixed variables" } else { "$aria_label, variable ${o.var_name}" })
+                    v.data("tip", tip)
+                    v.aria("haspopup", "dialog")
+                    v.aria("expanded", if o.var_open { "true" } else { "false" })
+                    v.disabled(!can_open)
+                    if can_open {
+                        bind_opt(mut v, web.EVENT_CLICK, o.on_var)
+                        bind_opt(mut v, web.EVENT_KEYDOWN, o.on_var_key)
+                    }
+                    if o.var_compact {
+                        icon16(mut v, "variable-bind")
+                    } else {
+                        v.span { v =>
+                            v.class("bd-var-name")
+                            v.text(o.var_name)
+                        }
+                        if !o.var_val.is_empty() {
+                            v.span { v =>
+                                v.class("bd-var-val")
+                                v.text(o.var_val)
+                            }
+                        }
+                    }
+                }
+                if !o.disabled && o.on_var_detach is .Some(dm) {
+                    v.button { v =>
+                        v.type_attr("button")
+                        v.class("bd-var-detach")
+                        v.aria_label("Detach variable from $aria_label")
+                        v.data("tip", "Detach variable")
+                        v.on_click(dm.clone())
+                        icon16(mut v, "detach")
+                    }
+                }
+            }
+            return
+        }
         field_input(mut v, "decimal", value, aria_label, o)
+        if !o.disabled && !o.var_compact && o.on_var is .Some(vm) {
+            v.button { v =>
+                v.type_attr("button")
+                v.class("bd-field-var")
+                v.tabindex("-1")
+                v.aria_label("Apply variable to $aria_label")
+                v.data("tip", "Apply variable")
+                v.data("kbd", "=")
+                v.aria("haspopup", "dialog")
+                v.aria("expanded", if o.var_open { "true" } else { "false" })
+                v.on_click(vm.clone())
+                icon16(mut v, "variable-bind")
+            }
+        }
         if !o.suffix.is_empty() && !o.mixed {
             v.span { v =>
                 v.class("bd-field-suffix")
@@ -1129,6 +1205,10 @@ test "number fields: labels, scrub, mixed and events" {
     assert mixed.contains("data-scrub=\"false\"")
     let off = kit_html { v => num_field(mut v, "w", "10", "Width", label: "W", scrubbing: true, disabled: true, mode: "Hug") }
     assert off.contains("data-scrubbing=\"true\"") && off.contains(" disabled") && off.contains(">Hug</button>")
+    let vb = kit_html { v => num_field(mut v, "x", "10", "X position", label: "X", on_var: .Some(.Hit)) }
+    assert vb.contains("tabindex=\"-1\"") && vb.contains("data-tip=\"Apply variable\"") && vb.contains("data-kbd=\"=\"")
+    let vbc = kit_html { v => num_field(mut v, "min-w", "320", "Minimum width", on_var: .Some(.Hit), var_compact: true) }
+    assert !vbc.contains("bd-field-var")
 }
 
 test "sections: static, folded and empty" {

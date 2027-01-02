@@ -1483,7 +1483,7 @@ priv fn vo_popover(a: App, mut v: web.View<Msg>) {
         .StrokeSettings { idx } => vo_stroke_settings(a, mut v, idx),
         .CornerSmooth => vo_corner_smooth(a, mut v),
         .Constraints => vo_constraints(a, mut v),
-        .VarBind { target, .. } => vo_var_bind(a, mut v, target),
+        .VarBind { target, idx } => vo_var_bind(a, mut v, target, idx),
         .Share => vo_share(a, mut v),
         .ShaderEditor { fill_idx } => vo_shader_editor(a, mut v, fill_idx),
         .CommentThread(_) | .CommentNew => {}
@@ -3064,61 +3064,67 @@ priv fn vo_constraints(a: App, mut v: web.View<Msg>) {
     }
 }
 
-/// `target` 0 fill, 1 stroke and 2 effect take colors. Any other target takes the other types.
-priv fn vo_var_bind(a: App, mut v: web.View<Msg>, target: u32) {
-    let wants_color = target <= 2u32
-    let q = ascii_lower(a.var_search.trim())
-    let ctx = if a.selection.is_empty() { a.page_id } else { a.selection[0u64] }
-    let any = false
-    for i in 0u64..a.d.variables.len() {
-        if !a.d.variables[i].deleted && (a.d.variables[i].kind is .Color) == wants_color { any = true }
-    }
-    vo_pop(a, mut v, "Variables", 240.0, 384.0) { v =>
+/// Variable picker popover for a single property (`target` from `var_bind.blood`).
+priv fn vo_var_bind(a: App, mut v: web.View<Msg>, target: u32, idx: u32) {
+    let vm = vb_picker_vm(a, target, idx)
+    let is_color = vm.kind is .Color
+    let groups = 0u64
+    for i in 0u64..vm.rows.len() { if !vm.rows[i].group.is_empty() { groups += 1u64 } }
+    let list_h = if vm.rows.is_empty() { 96.0 } else { geom.min_f64(256.0, (vm.rows.len() + groups).to_f64() * 32.0) }
+    let est_h = 92.0 + list_h + (if vm.can_detach { 40.0 } else { 0.0 })
+    vo_pop(a, mut v, vm.title, 240.0, est_h) { v =>
         v.div { v =>
             v.style_attr("padding:0 16px 8px")
-            uikit.text_field(mut v, "var-bind-search", a.var_search, "Search variables", icon: "search", placeholder: "Search", on_input: .Some(.SetVariableSearch))
+            uikit.search_field(mut v, "var-bind-search", a.var_bind_search, "Search variables",
+                .SetVariableSearch, .ClearSearch(3u32), on_keydown: .Some(.VarBindKeyDown))
         }
-        v.div { v =>
-            v.class("bd-scroll")
-            v.data("bar", "none")
-            v.style_attr("max-height:256px")
-            for c in 0u64..a.d.collections.len() {
-                let col = a.d.collections[c]
-                if col.deleted { continue }
-                let titled = false
-                for i in 0u64..a.d.variables.len() {
-                    let va = a.d.variables[i]
-                    if va.deleted || va.collection_id != col.id || (va.kind is .Color) != wants_color { continue }
-                    if !q.is_empty() && !ascii_lower(va.name).contains(q) { continue }
-                    if !titled {
-                        vo_group_label(mut v, col.name)
-                        titled = true
-                    }
-                    let raw = a.d.resolve_var_raw(va.id, ctx) ?? ""
-                    let swatch_css = match a.d.resolve_var_color(va.id, ctx) { .Some(c) => c.to_css(), .None => "transparent" }
+        if !vm.any_of_kind {
+            uikit.empty_state(mut v, vb_empty_title(vm.kind), "", false) { v =>
+                uikit.btn(mut v, "Open variables", .SetRail(.Variables))
+            }
+        } else if vm.rows.is_empty() {
+            uikit.empty_state(mut v, "No matching variables", "", false) { _ => {} }
+        } else {
+            v.div { v =>
+                v.class("bd-scroll bd-vb-list")
+                v.role("listbox")
+                v.aria_label(vm.title)
+                v.data("bar", "none")
+                v.style_attr("max-height:256px")
+                for i in 0u64..vm.rows.len() {
+                    let r = vm.rows[i]
+                    if !r.group.is_empty() { vo_group_label(mut v, r.group) }
+                    let hot = i.to_u32() == vm.hot
                     v.button { v =>
                         v.type_attr("button")
+                        v.id("bd-vb-$i")
                         v.class("bd-item")
-                        v.on_click(.PickerBindVar(va.id))
-                        if wants_color { uikit.swatch(mut v, swatch_css) } else { uikit.icon16(mut v, va.kind.icon()) }
+                        v.role("option")
+                        v.aria("selected", if r.current { "true" } else { "false" })
+                        if hot && !r.current { v.data("hot", "true") }
+                        v.on_click(.PickerBindVar(r.var_id))
+                        if is_color { uikit.swatch(mut v, r.swatch_css) } else { uikit.icon16(mut v, r.icon) }
                         v.span { v =>
                             v.class("bd-item-name")
-                            v.text(va.name)
+                            v.text(r.name)
                         }
-                        v.span { v =>
-                            v.class("bd-item-meta")
-                            v.text(raw)
+                        if !r.value.is_empty() {
+                            v.span { v =>
+                                v.class("bd-item-meta")
+                                v.text(r.value)
+                            }
                         }
+                        if r.current { uikit.icon16(mut v, "check") }
                     }
                 }
             }
-            if !any {
-                uikit.empty_state(mut v, if wants_color { "No color variables" } else { "No variables" }, "", false) { v =>
-                    uikit.btn(mut v, "Open variables", .SetRail(.Variables))
-                }
+        }
+        if vm.can_detach {
+            v.div { v =>
+                v.style_attr("padding-top:8px;margin-top:4px;border-top:1px solid var(--bd-border)")
+                vo_line(mut v) { v => uikit.btn(mut v, "Detach variable", .PickerUnbindVar, icon: "detach", block: true) }
             }
         }
-        if any { vo_line(mut v) { v => uikit.btn(mut v, "Detach variable", .PickerUnbindVar, icon: "detach") } }
     }
 }
 

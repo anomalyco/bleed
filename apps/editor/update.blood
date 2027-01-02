@@ -276,6 +276,7 @@ priv fn up_record_undo_full(
     created_ids: [geom.NodeId],
     coalesce_key: str,
 ) {
+    vb_detach_drifted(mut a.d, before_nodes.view_of())
     let deltas: Vec<crdt.NodeDelta> = Vec.with_capacity(before_nodes.len() + created_ids.len())
     let seen: Set<geom.NodeId> = Set.new()
     for i in 0u64..before_nodes.len() {
@@ -869,6 +870,7 @@ priv fn up_after_doc_edit(mut a: App, relayout: bool, mut reqs: Vec<SideReq>) {
 
 priv fn up_after_sel_change(mut a: App, mut reqs: Vec<SideReq>) {
     a.num_dirty_field = .None
+    if a.popover is .VarBind { .. } { a.popover = .None }
     if !a.dup_last_ids.is_empty() && (a.dup_last_doc_gen != a.doc_gen || a.selection != a.dup_last_ids) {
         a.dup_last_ids.clear()
     }
@@ -5211,6 +5213,7 @@ priv fn up_paste_bd_clip(mut a: App, clip_json: str, mut reqs: Vec<SideReq>) -> 
         }
     }
     let new_roots: Vec<geom.NodeId> = []
+    let moved_roots: Vec<(geom.NodeId, bool, bool)> = []
     let all_new: Vec<geom.NodeId> = []
     let mesh_map: Map<geom.NodeId, geom.NodeId> = Map.new()
     let added_meshes: Vec<crdt.MeshDelta> = []
@@ -5223,6 +5226,7 @@ priv fn up_paste_bd_clip(mut a: App, clip_json: str, mut reqs: Vec<SideReq>) -> 
             let wp = world_pos.lookup(old_id) ?? geom.Pt.new(n.x, n.y)
             let (px, py) = up_paste_root_pos(a.d, target_parent, paste_mode, shift_x, shift_y, n, wp)
             if a.d.instantiate_component(old_id, target_parent, px, py) is .Some(iid) {
+                moved_roots.push((iid, !geom.approx_eq(px, n.x, 1.0e-4), !geom.approx_eq(py, n.y, 1.0e-4)))
                 new_roots.push(iid)
                 let sub = up_collect_subtree_ids(a.d, iid)
                 for j in 0u64..sub.len() { all_new.push(sub[j]) }
@@ -5249,6 +5253,7 @@ priv fn up_paste_bd_clip(mut a: App, clip_json: str, mut reqs: Vec<SideReq>) -> 
         if is_root {
             let wp = world_pos.lookup(old_id) ?? geom.Pt.new(n.x, n.y)
             let (px, py) = up_paste_root_pos(a.d, target_parent, paste_mode, shift_x, shift_y, n, wp)
+            moved_roots.push((new_id, !geom.approx_eq(px, n.x, 1.0e-4), !geom.approx_eq(py, n.y, 1.0e-4)))
             n.parent = target_parent
             n.x = px
             n.y = py
@@ -5268,6 +5273,7 @@ priv fn up_paste_bd_clip(mut a: App, clip_json: str, mut reqs: Vec<SideReq>) -> 
     }
     for i in 0u64..created_tiles.len() { all_new.push(created_tiles[i]) }
     a.d.rebuild_tree()
+    for i in 0u64..moved_roots.len() { vb_detach_moved_xy(mut a.d, moved_roots[i].0, moved_roots[i].1, moved_roots[i].2) }
     for i in 0u64..new_roots.len() { a.d.recompute_subtree_transforms(new_roots[i]) }
     let prev_cur = a.history.current_id()
     up_record_created(mut a, "Paste", all_new.view_of())
@@ -5825,6 +5831,7 @@ priv fn up_focus_opener(menu: MenuKind, pop: PopoverKind, mut cmds: web.Cmds<Msg
             .VectorWarp => ".bd-right [aria-label='Warp & distort']",
             .Vector3D => ".bd-right :is([aria-label='3D settings'], [aria-label='Add 3D'])",
             .LocalFile => "[data-action='local-file']",
+            .VarBind { target, .. } => vb_opener_sel(target),
             _ => "",
         },
     }
@@ -8128,11 +8135,14 @@ priv fn up_handle_msg_inner(
                 a.popover = .None
                 a.grad_edit = .None
             } else {
+                if pk is .VarBind { target, .. } && target >= VB_X && !vb_can_edit_target(a, target) { return false }
                 let (cx, cy, _) = up_click_info(ev)
                 a.popover = pk
                 a.menu = .None
-                if cx > 0.0 || cy > 0.0 { a.popover_x = cx; a.popover_y = cy }
+                let had_pt = cx > 0.0 || cy > 0.0
+                if had_pt { a.popover_x = cx; a.popover_y = cy }
                 if up_by_key(ev) { cmds.focus_sel(".bd-popover-body :is(input, select, textarea, button):not(:disabled)") }
+                if pk is .VarBind { target, idx } { vb_on_open(mut a, target, idx, had_pt, mut cmds) }
                 if pk is .FontPicker {
                     up_refresh_font_results(mut a)
                     cmds.focus_sel("[data-field='font-search'] input, #font-search")
@@ -8982,6 +8992,7 @@ priv fn up_handle_msg_inner(
                     if up_duplicate_or_instantiate(mut a.d, ids[i], parent, ox, oy) is .Some((nid, is_inst)) {
                         if !free_non_group { all_free_parent = false }
                         if !is_inst { up_clone_subtree_surfaces(mut a.d, mut a.photo, nid) }
+                        vb_detach_moved_xy(mut a.d, nid, !geom.approx_eq(ox, 0.0, 1.0e-4), !geom.approx_eq(oy, 0.0, 1.0e-4))
                         next.push(nid)
                         let sub = up_collect_subtree_ids(a.d, nid)
                         for j in 0u64..sub.len() { created.push(sub[j]) }
@@ -9864,6 +9875,7 @@ priv fn up_handle_msg_inner(
                 let um: Msg = if shift { .Redo } else { .Undo }
                 return up_dispatch_shortcut(mut a, mut ts, um, mut cmds, mut reqs)
             }
+            if !cmd && !alt && ke.key == "=" && vb_open_for_num(mut a, f, mut cmds) { return true }
             if ke.key == "Enter" || ke.key == "Escape" || ke.key == "Tab" {
                 a.num_dirty_field = .None
                 return false
@@ -9910,7 +9922,7 @@ priv fn up_handle_msg_inner(
             for i in 0u64..a.selection.len() {
                 if a.d.idx_of(a.selection[i]) is .Some(ni) && !a.d.nodes[ni].deleted {
                     let p = a.d.nodes[ni].layout.pad
-                    if p.left != p.right || p.top != p.bottom { any_unequal = true }
+                    if p.left != p.right || p.top != p.bottom || vb_pad_mixed_sides(a.d, a.d.nodes[ni]) { any_unequal = true }
                 }
             }
             let was_split = a.indep_pad || any_unequal
@@ -9926,6 +9938,7 @@ priv fn up_handle_msg_inner(
                                 a.d.nodes[ni].layout.pad.bottom = p.top
                                 a.d.nodes[ni].rev += 1u64
                             }
+                            let _ = vb_collapse_pad(mut a.d, ni)
                         }
                     }
                     record_doc_undo(mut a, "Padding", before)
@@ -11348,6 +11361,7 @@ priv fn up_handle_msg_inner(
             true
         }
         .PickerBindVar(var_id) => {
+            if a.popover is .VarBind { target, idx } { return vb_bind(mut a, target, idx, var_id, mut reqs) }
             let before = snapshot_nodes(a.d, a.selection.view_of())
             match a.paint_target {
                 .Fill { idx } => {
@@ -11406,6 +11420,7 @@ priv fn up_handle_msg_inner(
             true
         }
         .PickerUnbindVar => {
+            if a.popover is .VarBind { target, idx } { return vb_detach(mut a, target, idx, mut reqs) }
             let before = snapshot_nodes(a.d, a.selection.view_of())
             match a.paint_target {
                 .Fill { idx } => {
@@ -11442,6 +11457,9 @@ priv fn up_handle_msg_inner(
             up_after_doc_edit(mut a, true, mut reqs)
             true
         }
+        .DetachVar(target) => { cmds.stop_propagation(); vb_detach(mut a, target, 0u32, mut reqs) }
+        .VarBindKeyDown => vb_handle_key(mut a, ev, mut cmds, mut reqs),
+        .VarChipKeyDown(target) => vb_handle_chip_key(mut a, target, ev, mut cmds, mut reqs),
 
         // ── Typography & Font picker ────────────────────────────────────────
         .OpenFontPicker => {
@@ -12517,6 +12535,7 @@ priv fn up_handle_msg_inner(
             }
             let _ = up_resolve_bound_paints(mut a.d)
             let _ = a.d.apply_variable_bindings()
+            vb_queue_bound_text_refresh(a.d, mut reqs)
             up_record_var_undo(mut a, "Delete mode", move vb, move before_n, "")
             a.d.bump_layout()
             up_after_doc_edit(mut a, true, mut reqs)
@@ -12544,6 +12563,7 @@ priv fn up_handle_msg_inner(
             a.menu = .None
             let _ = up_resolve_bound_paints(mut a.d)
             let _ = a.d.apply_variable_bindings()
+            vb_queue_bound_text_refresh(a.d, mut reqs)
             let empty_n: Vec<doc.Node> = []
             up_record_var_undo(mut a, "Switch variable mode", move vb, move empty_n, "")
             a.d.bump_layout()
@@ -12611,12 +12631,13 @@ priv fn up_handle_msg_inner(
         .SetVariableValue(vid, midx) => {
             let vb = crdt.VarSnapshot.capture(a.d)
             up_set_var_raw(mut a, vid, midx, ev.value.trim())
+            vb_queue_bound_text_refresh(a.d, mut reqs)
             let empty_n: Vec<doc.Node> = []
             up_record_var_undo(mut a, "Edit variable", move vb, move empty_n, "")
             up_after_doc_edit(mut a, true, mut reqs)
             true
         }
-        .SetVariableSearch => { a.var_search = ev.value.clone(); true }
+        .SetVariableSearch => { if a.popover is .VarBind { .. } { a.var_bind_search = ev.value.clone(); a.var_bind_hot = 0u32 } else { a.var_search = ev.value.clone() }; true }
         .ExportTokensDtcg => {
             let json = codec.export_dtcg(a.d)
             let base = codec.slugify(a.d.name)
@@ -14040,7 +14061,7 @@ priv fn up_handle_msg_inner(
                     up_refresh_font_results(mut a)
                 }
                 2u32 => { a.assets_search = "" }
-                3u32 => { a.var_search = "" }
+                3u32 => { if a.popover is .VarBind { .. } { a.var_bind_search = ""; a.var_bind_hot = 0u32 } else { a.var_search = "" } }
                 4u32 => {
                     a.quick_query = ""
                     a.quick_results = quick_results(a)

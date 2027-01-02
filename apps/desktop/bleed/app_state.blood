@@ -475,7 +475,7 @@ pub fn on_shell_msg(mut s: DesktopApp, move msg: DesktopMsg, move cmds: ui.Cmds<
         .FieldBlur { id } => {
             if s.draft.id == id {
                 as_draft_commit(mut s)
-                s.draft = KtDraft {}
+                s.draft = KtDraft { left: id.clone() }
             }
         }
         .FieldEdit { id, value, send, change } => {
@@ -487,6 +487,12 @@ pub fn on_shell_msg(mut s: DesktopApp, move msg: DesktopMsg, move cmds: ui.Cmds<
             s.draft.fresh = first && placing
             if skip { return move cmds }
             let done = s.draft.field.apply_change(change)
+            if done is .Changed && s.draft.send.var_eq && s.draft.send.num is .Some(f) && s.draft.field.value.contains("=") {
+                s.draft = KtDraft {}
+                cmds.focus(ui.Id.none())
+                s.pending_msgs.push(.EdText { msg: .KeyNum(f), kind: web.EVENT_KEYDOWN, text: "=\tEqual\t0\t0" })
+                return move cmds
+            }
             if done is .Changed && s.draft.send.live {
                 s.pending_msgs.push(.EdText { msg: s.draft.send.msg, kind: web.EVENT_INPUT, text: s.draft.field.value.clone() })
             }

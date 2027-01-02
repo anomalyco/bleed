@@ -138,7 +138,7 @@ priv fn vo_popover(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
         .StrokeSettings { idx } => vo_stroke_settings(u, a, mut v, idx)
         .CornerSmooth => vo_corner_smooth(u, a, mut v)
         .Constraints => vo_constraints(u, a, mut v)
-        .VarBind { target, .. } => vo_var_bind(u, a, mut v, target)
+        .VarBind { target, idx } => vo_var_bind(u, a, mut v, target, idx)
         .Share => vo_share(u, a, mut v)
         .ShaderEditor { fill_idx } => vo_shader_editor(u, a, mut v, fill_idx)
         .CommentThread(_) | .CommentNew => {}
@@ -1311,41 +1311,68 @@ priv fn vo_constraints(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>)
     }
 }
 
-/// target 0 fill, 1 stroke and 2 effect take colors. Any other target takes the other types.
-priv fn vo_var_bind(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, target: u32) {
-    let wants_color = target <= 2u32
-    let q = std.text.ascii_lower_str(a.var_search.trim())
-    let ctx = if a.selection.is_empty() { a.page_id } else { a.selection[0u64] }
-    let any = false
-    for i in 0u64..a.d.variables.len() { if !a.d.variables[i].deleted && (a.d.variables[i].kind is .Color) == wants_color { any = true } }
-    vo_pop(u, a, mut v, "Variables", 240.0, 384.0, KtPopO {}) { mut v =>
-        vr_full(mut v, "find") { mut v => kt_field(u, mut v, "var-bind-search", .Fill, a.var_search, "Search variables", KtSend { msg: .SetVariableSearch, live: true }, icon: "search", hint: "Search") }
-        if !any {
-            kt_empty(u, mut v, "none", if wants_color { "No color variables" } else { "No variables" }, "") { mut v => kt_btn(u, mut v, "open", "Open variables", .Ed(.SetRail(.Variables))) }
-            return
+/// Variable picker popover for a single property (`target` from `editor.var_bind`).
+priv fn vo_var_bind(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, target: u32, idx: u32) {
+    let vm = editor.vb_picker_vm(a, target, idx)
+    let is_color = vm.kind is .Color
+    let p = u.k.p
+    let hot_y = 0.0f32
+    let run_y = 0.0f32
+    for i in 0u64..vm.rows.len() {
+        if !vm.rows[i].group.is_empty() { run_y += ROW_H }
+        if i.to_u32() == vm.hot { hot_y = run_y }
+        run_y += ROW_H
+    }
+    let list_h = std.num.min<f32>(256.0, run_y)
+    let body_h = if vm.rows.is_empty() { 96.0 } else { list_h }
+    let est_h = 96.0 + body_h + (if vm.can_detach { 44.0 } else { 0.0 })
+    vo_pop(u, a, mut v, vm.title, 240.0, est_h, KtPopO {}) { mut v =>
+        vr_full(mut v, "find") { mut v =>
+            kt_field(u, mut v, "var-bind-search", .Fill, a.var_bind_search, "Search variables",
+                KtSend { msg: .SetVariableSearch, live: true, cancel: .Some(.CloseOverlays), keys: .Some(.VarBindKeyDown) },
+                icon: "search", hint: "Search variables", on_clear: .Some(.ClearSearch(3u32)), autofocus: true)
         }
-        v.scroll("list", ui.Box { w: .Fill, h: .Fixed { pt: 256.0 } }) { mut v =>
-            for c in 0u64..a.d.collections.len() {
-                let col = a.d.collections[c]
-                if col.deleted { continue }
-                let titled = false
-                for i in 0u64..a.d.variables.len() {
-                    let va = a.d.variables[i]
-                    if va.deleted || va.collection_id != col.id || (va.kind is .Color) != wants_color { continue }
-                    if !q.is_empty() && !std.text.ascii_lower_str(va.name).contains(q) { continue }
-                    if !titled {
-                        v.row("c$c", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v => kt_text(u, mut v, "t", col.name, .Fill, u.k.p.text_2) }
-                        titled = true
+        if !vm.any_of_kind {
+            kt_empty(u, mut v, "none", editor.vb_empty_title(vm.kind), "") { mut v =>
+                kt_btn(u, mut v, "open", "Open variables", .Ed(.SetRail(.Variables)))
+            }
+        } else if vm.rows.is_empty() {
+            kt_empty(u, mut v, "nomatch", "No matching variables", "", vr_none)
+        } else {
+            let here = v.scope_id().child("list")
+            v.scroll("list", ui.Box { w: .Fill, h: .Fixed { pt: list_h } }) { mut v =>
+                for i in 0u64..vm.rows.len() {
+                    let r = vm.rows[i]
+                    if !r.group.is_empty() {
+                        v.row("g$i", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                            kt_text(u, mut v, "t", r.group, .Fill, p.text_2)
+                        }
                     }
-                    let raw = a.d.resolve_var_raw(va.id, ctx) ?? ""
-                    let art = KtArt { a: match a.d.resolve_var_color(va.id, ctx) { .Some(k) => kt_color(k), .None => ui.Color.clear() } }
-                    vo_item(u, mut v, "v$i", va.name, raw, false, .PickerBindVar(va.id)) { mut v =>
-                        if wants_color { kt_swatch(u, mut v, "s", 14.0, 14.0, R_XS, art, false) } else { kt_icon(u, mut v, "i", va.kind.icon(), 16.0, u.k.p.icon_rgba) }
+                    let hot = i.to_u32() == vm.hot
+                    let fill: Option<ui.Color> = if r.current { .Some(p.selected) } else if hot { .Some(p.hover) } else { .None }
+                    kt_item(u, mut v, "v$i", fill, .Ed(.PickerBindVar(r.var_id))) { mut v =>
+                        if is_color {
+                            let art = KtArt { a: match r.color { .Some(k) => kt_color(k), .None => ui.Color.clear() } }
+                            kt_swatch(u, mut v, "s", 14.0, 14.0, R_XS, art, false)
+                        } else {
+                            kt_icon(u, mut v, "i", r.icon, 16.0, p.icon_rgba)
+                        }
+                        kt_text(u, mut v, "n", r.name, .Fill, p.text)
+                        if !r.value.is_empty() {
+                            v.row("mw", ui.Box { w: .Hug, max_w: 76.0, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
+                                kt_text(u, mut v, "m", r.value, .Hug, p.text_2)
+                            }
+                        }
+                        if r.current { kt_icon(u, mut v, "ck", "check", 16.0, p.icon_rgba) }
                     }
                 }
             }
+            kt_watch_list(u, here, std.num.max<f32>(0.0, std.num.min<f32>(hot_y - list_h * 0.5, run_y - list_h)))
         }
-        vo_line(mut v, "foot") { mut v => kt_btn(u, mut v, "x", "Detach variable", .Ed(.PickerUnbindVar), icon: "detach") }
+        if vm.can_detach {
+            vo_rule(u, mut v, "sep")
+            vo_line(mut v, "foot") { mut v => kt_btn(u, mut v, "x", "Detach variable", .Ed(.PickerUnbindVar), w: .Fill, icon: "detach") }
+        }
     }
 }
 

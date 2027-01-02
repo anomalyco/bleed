@@ -1945,6 +1945,8 @@ pub struct App {
     // Variables & Styles
     pub active_collection: geom.NodeId = geom.NodeId { peer: 0u64, seq: 0u64 }
     pub var_search: str = ""
+    pub var_bind_search: str = ""
+    pub var_bind_hot: u32 = 0u32
     pub import_tokens_draft: str = ""
 
     // Rail: Assets, Tools, Comments

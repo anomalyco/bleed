@@ -2813,6 +2813,9 @@ pub enum Msg {
     PickerShaderCodeApply
     PickerBindVar(geom.NodeId)
     PickerUnbindVar
+    DetachVar(u32)
+    VarBindKeyDown
+    VarChipKeyDown(u32)
 
     // Typography & Font picker
     OpenFontPicker

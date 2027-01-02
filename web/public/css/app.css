@@ -944,6 +944,93 @@
   .bd-var > .bd-swatch { flex: none; width: 10px; height: 10px; }
   .bd-var > span:not(.bd-swatch) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
+  /* Apply-variable trigger inside a field (zero-width at rest so left-aligned numbers stay put;
+     replaces a trailing Hug/Fill tag while shown; numeric fields use `=` instead of Tab). */
+  .bd-field-var {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 0;
+    height: 18px;
+    overflow: hidden;
+    border-radius: var(--bd-r-sm);
+    color: var(--bd-icon-2);
+    opacity: 0;
+  }
+  .bd-field:is(:focus-within, [data-var-open="true"]) > .bd-field-var { width: 16px; margin-right: 2px; opacity: 1; }
+  .bd-field:is(:focus-within, [data-var-open="true"]):has(> .bd-field-var) > .bd-input { padding-right: 2px; }
+  .bd-field:is(:focus-within, [data-var-open="true"]):has(> .bd-field-var) > .bd-field-mode { display: none; }
+
+  /* Four-up cells share one spot for the trigger, at the right end of the row's label line, shown
+     for the field being edited. */
+  .bd-cell > .bd-cell-var { position: absolute; top: 0; right: 12px; width: 16px; height: 16px; visibility: hidden; }
+  .bd-cell:is(:focus-within, [data-var-open="true"]) > .bd-cell-var { visibility: visible; opacity: 1; }
+  .bd-field-var[aria-expanded="true"] { background: var(--bd-bg-3); color: var(--bd-text); }
+  .bd-field-var:focus-visible,
+  .bd-var-btn:focus-visible,
+  .bd-var-detach:focus-visible { outline: 2px solid var(--bd-focus); outline-offset: -2px; }
+
+  .bd-select > .bd-field-var { position: absolute; top: 50%; right: 20px; z-index: 1; transform: translateY(-50%); }
+  .bd-select:is(:focus-within, :has(> .bd-field-var[aria-expanded="true"])) > .bd-field-var { width: 16px; height: 16px; margin: 0; opacity: 1; }
+  .bd-select:is(:focus-within, :has(> .bd-field-var[aria-expanded="true"])):has(> .bd-field-var) > select { padding-right: 36px; }
+
+  /* Bound variable chip inside a 24px field. */
+  .bd-field[data-bound="true"]:focus-within { box-shadow: none; }
+  .bd-field > .bd-var-chip {
+    display: flex;
+    flex: 1 1 0;
+    gap: 0;
+    max-width: none;
+    height: 18px;
+    margin: 0 2px;
+    padding: 0 1px 0 0;
+  }
+  .bd-field > .bd-field-label + .bd-var-chip { margin-left: 0; }
+  .bd-var-btn {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    height: 100%;
+    padding: 0 3px;
+    border-radius: var(--bd-r-xs);
+    color: var(--bd-text);
+    font: var(--bd-text-label);
+    letter-spacing: var(--bd-text-label-ls);
+    text-align: left;
+  }
+  .bd-field[data-compact="true"] .bd-var-btn { justify-content: center; padding: 0; }
+  .bd-field[data-mixed="true"] .bd-var-btn,
+  .bd-var-btn:disabled { color: var(--bd-text-2); }
+  .bd-var-btn:disabled { cursor: default; }
+  .bd-var-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bd-var-val { flex: 0 1 auto; max-width: 45%; overflow: hidden; color: var(--bd-text-2); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+  .bd-var-detach {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 0;
+    height: 16px;
+    overflow: hidden;
+    border-radius: var(--bd-r-xs);
+    color: var(--bd-icon-2);
+    opacity: 0;
+  }
+  .bd-var-detach > .bd-icon { width: 12px; height: 12px; }
+  .bd-var-chip:focus-within > .bd-var-detach { width: 16px; opacity: 1; }
+  .bd-item[data-hot="true"]::before { background: var(--bd-hover); }
+  .bd-vb-list .bd-item-meta { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  @media (hover: none), (pointer: coarse) {
+    .bd-field > .bd-field-var { width: 16px; margin-right: 2px; opacity: 1; }
+    .bd-field:has(> .bd-field-var) > .bd-input { padding-right: 2px; }
+    .bd-field:has(> .bd-field-var) > .bd-field-mode { display: none; }
+    .bd-select > .bd-field-var { width: 16px; height: 16px; opacity: 1; }
+    .bd-select:has(> .bd-field-var) > select { padding-right: 36px; }
+    .bd-var-chip > .bd-var-detach { width: 16px; opacity: 1; }
+  }
+
   .bd-textarea {
     display: block;
     width: 100%;
@@ -3229,6 +3316,15 @@
     .bd-field:hover:not(:focus-within, [data-variant="outline"], [data-scrubbing="true"], [aria-invalid="true"], :has(> .bd-input:disabled)),
     .bd-paint:hover:not(:focus-within) { box-shadow: inset 0 0 0 1px var(--bd-edge); }
     .bd-field-mode:hover { background: var(--bd-bg-3); color: var(--bd-text); }
+    .bd-field:hover > .bd-field-var { width: 16px; margin-right: 2px; opacity: 1; }
+    .bd-field:hover:has(> .bd-field-var) > .bd-input { padding-right: 2px; }
+    .bd-field:hover:has(> .bd-field-var) > .bd-field-mode { display: none; }
+    .bd-select:hover > .bd-field-var { width: 16px; height: 16px; margin: 0; opacity: 1; }
+    .bd-select:hover:has(> .bd-field-var) > select { padding-right: 36px; }
+    .bd-field-var:hover { background: var(--bd-bg-3); color: var(--bd-text); }
+    .bd-var-chip:hover > .bd-var-detach { width: 16px; opacity: 1; }
+    .bd-var-btn:hover:not(:disabled) { background: var(--bd-hover); }
+    .bd-var-detach:hover { background: var(--bd-hover); color: var(--bd-text); }
     .bd-select:hover:not(:disabled, :has(> select:disabled)) { background: var(--bd-hover-2); }
     .bd-btngroup > button:hover:not(:active, :disabled, [aria-pressed="true"]) { background: var(--bd-hover-2); }
     .bd-align9 > button:hover:not([aria-checked="true"]) { background: var(--bd-hover-2); color: var(--bd-icon); }

@@ -93,10 +93,30 @@ priv fn vr_tabrow(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>) {
 
 // ---- Shared pieces ----------------------------------------------------------
 
-/// A number field bound to one NumField, with its unit inside when it can be typed back.
-priv fn vr_num(u: DesktopApp, mut v: ui.View<DesktopMsg>, id: str, w: f32, lead: str, value: str, mixed: bool, aria: str, unit: str, f: editor.NumField) {
+/// Shared `NumField` renderer with variable-binding trigger and bound chip support.
+priv fn vr_num_ex(
+    u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, id: str, w: f32, lead: str,
+    value: str, mixed: bool, aria: str, unit: str, f: editor.NumField,
+    hint: str, mode: str, on_mode: editor.Msg, compact: bool,
+) {
     let inside = editor.desktop_unit_inside(f, unit)
-    kt_num_field(u, mut v, id, w, value, aria, f, lead: lead.clone(), mixed: mixed, unit: if inside { unit.clone() } else { "" }, suffix: if inside { "" } else { unit.clone() })
+    let st = editor.vb_num_state(a, f)
+    let bound = st.is_bound()
+    let on_var: Option<editor.Msg> = if (bound && st.can_edit) || st.can_offer {
+        .Some(.OpenPopover(.VarBind { target: st.target, idx: 0u32 }))
+    } else { .None }
+    let on_det: Option<editor.Msg> = if bound && st.can_edit { .Some(.DetachVar(st.target)) } else { .None }
+    kt_num_field(u, mut v, id, w, value, aria, f,
+        lead: lead.clone(), mixed: mixed, hint: hint.clone(),
+        unit: if inside { unit.clone() } else { "" }, suffix: if inside { "" } else { unit.clone() },
+        mode: mode.clone(), on_mode: on_mode,
+        on_var: on_var, var_open: st.open, var_name: st.name.clone(),
+        var_tip: st.tip.clone(), var_mixed: st.mixed, var_compact: compact, on_var_detach: on_det)
+}
+
+/// A number field bound to one NumField, with its unit inside when it can be typed back.
+priv fn vr_num(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, id: str, w: f32, lead: str, value: str, mixed: bool, aria: str, unit: str, f: editor.NumField) {
+    vr_num_ex(u, a, mut v, id, w, lead, value, mixed, aria, unit, f, "", "", .Noop, false)
 }
 
 /// The first layer's value, and whether any other selected layer has a different one.
@@ -112,7 +132,7 @@ priv fn vr_mix(a: editor.App, ni: u64, get: |doc.Node| -> f64) -> (f64, bool) {
 
 priv fn vr_mixed(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: u64, id: str, w: f32, lead: str, aria: str, unit: str, f: editor.NumField, get: |doc.Node| -> f64) {
     let (x, mixed) = vr_mix(a, ni, get)
-    vr_num(u, mut v, id, w, lead, kt_n(x), mixed, aria, unit, f)
+    vr_num(u, a, mut v, id, w, lead, kt_n(x), mixed, aria, unit, f)
 }
 
 /// Four narrow fields with labels, two under each column, and one icon button.
@@ -131,9 +151,47 @@ priv fn vr_four(u: DesktopApp, mut v: ui.View<DesktopMsg>, key: str, labels: [st
     }
 }
 
+/// `vr_four` for fields that take variables. The "Apply variable" trigger of the field being edited
+/// sits at the right end of the label line, so neither labels nor numbers are cut short.
+priv fn vr_four_vars(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, key: str, labels: [str], ids: [str], arias: [str], fs: [editor.NumField], field: |mut ui.View<DesktopMsg>, u64, f32| -> (), action: |mut ui.View<DesktopMsg>| -> ()) {
+    let w = (kt_col(u.layout.right_w) - 4.0) * 0.5
+    let at = 4u64
+    let any = false
+    let held = false
+    let cur = editor.VbField {}
+    for i in 0u64..4u64 {
+        let st = editor.vb_num_state(a, fs[i])
+        if st.is_bound() || !st.can_offer { continue }
+        any = true
+        if st.open || (u.draft.id == ids[i] && !cur.open) { at = i; cur = st; held = false }
+        else if u.draft.left == ids[i] && at == 4u64 { at = i; cur = st; held = true }
+    }
+    if !any { vr_four(u, mut v, key, labels, field, action); return }
+    kt_row(mut v, key, true) { mut v =>
+        v.row("a", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+            kt_cell(u, mut v, "c0", labels[0u64], w) { mut v => field(mut v, 0u64, w) }
+            kt_cell(u, mut v, "c1", labels[1u64], w) { mut v => field(mut v, 1u64, w) }
+        }
+        v.row("b", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+            kt_cell(u, mut v, "c2", labels[2u64], w) { mut v => field(mut v, 2u64, w) }
+            kt_cell(u, mut v, "c3", labels[3u64], w) { mut v => field(mut v, 3u64, w) }
+        }
+        v.col("end", ui.Box { w: .Fixed { pt: 24.0 }, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            if at < 4u64 && (!held || v.hover_within(v.scope_id().child("vb"))) {
+                kt_icon_btn(u, mut v, "vb", "variable-bind", "Apply variable to ${arias[at]}",
+                    .Ed(.OpenPopover(.VarBind { target: cur.target, idx: 0u32 })),
+                    w: 16.0, h: 16.0, open: cur.open, muted: true, tip: "Apply variable", keys: "=")
+            } else {
+                v.spacer("vb0", .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 })
+            }
+            v.row("act", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }) { mut v => action(mut v) }
+        }
+    }
+}
+
 /// A narrow field with no label slot, for the four-column rows.
-priv fn vr_side(u: DesktopApp, mut v: ui.View<DesktopMsg>, id: str, w: f32, aria: str, x: f64, f: editor.NumField) {
-    kt_num_field(u, mut v, id, w, kt_n(x), aria, f)
+priv fn vr_side(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, id: str, w: f32, aria: str, x: f64, f: editor.NumField) {
+    vr_num_ex(u, a, mut v, id, w, "", kt_n(x), false, aria, "", f, "", "", .Noop, true)
 }
 
 priv fn vr_full(mut v: ui.View<DesktopMsg>, key: str, body: |mut ui.View<DesktopMsg>| -> ()) {
@@ -150,13 +208,6 @@ priv fn vr_var_name(a: editor.App, id: geom.NodeId) -> str {
     ""
 }
 
-/// The variable bound to a property of this layer, if any.
-priv fn vr_bound(a: editor.App, ni: u64, prop: str) -> str {
-    for i in 0u64..a.d.nodes[ni].bindings.len() {
-        if a.d.nodes[ni].bindings[i].prop == prop { return vr_var_name(a, a.d.nodes[ni].bindings[i].var_id) }
-    }
-    ""
-}
 
 priv fn vr_paint_name(a: editor.App, p: doc.Paint) -> str {
     match p.kind {
@@ -422,8 +473,8 @@ priv fn vr_size_field(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, 
     let f: editor.NumField = if wide { .W } else { .H }
     // The Hug or Fill tag sets the side back to a fixed size.
     let reset: editor.Msg = if wide { .SetSizingW(.Fixed) } else { .SetSizingH(.Fixed) }
-    kt_num_field(u, mut v, if wide { "w" } else { "h" }, w, kt_n(x), if wide { "Width" } else { "Height" }, f,
-        lead: if wide { "W" } else { "H" }, mixed: mixed, mode: match sizing { .Fixed => "", .Hug => "Hug", .Fill => "Fill" }, on_mode: reset)
+    vr_num_ex(u, a, mut v, if wide { "w" } else { "h" }, w, if wide { "W" } else { "H" }, kt_n(x), mixed,
+        if wide { "Width" } else { "Height" }, "", f, "", match sizing { .Fixed => "", .Hug => "Hug", .Fill => "Fill" }, reset, false)
 }
 
 priv fn vr_sizing_seg(u: DesktopApp, mut v: ui.View<DesktopMsg>, w: f32, s: doc.Sizing, can_hug: bool, can_fill: bool, wide: bool) {
@@ -481,14 +532,16 @@ priv fn vr_layout(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: 
                 kt_cell(u, mut v, "w", "Width", c) { mut v => vr_sizing_seg(u, mut v, c, l.sizing_w, auto || text, child, true) }
                 kt_cell(u, mut v, "h", "Height", c) { mut v => vr_sizing_seg(u, mut v, c, l.sizing_h, auto || text, child, false) }
             }
-            vr_four(u, mut v, "limits", ["Min W", "Max W", "Min H", "Max H"], { mut v, i, w =>
+            vr_four_vars(u, a, mut v, "limits", ["Min W", "Max W", "Min H", "Max H"],
+                ["min-w", "max-w", "min-h", "max-h"], ["Minimum width", "Maximum width", "Minimum height", "Maximum height"],
+                [.MinW, .MaxW, .MinH, .MaxH], { mut v, i, w =>
                 let (id, aria, on, x, f): (str, str, bool, f64, editor.NumField) = match i {
                     0u64 => ("min-w", "Minimum width", l.has_min_w, l.min_w, .MinW),
                     1u64 => ("max-w", "Maximum width", l.has_max_w, l.max_w, .MaxW),
                     2u64 => ("min-h", "Minimum height", l.has_min_h, l.min_h, .MinH),
                     _ => ("max-h", "Maximum height", l.has_max_h, l.max_h, .MaxH),
                 }
-                kt_num_field(u, mut v, id, w, if on { kt_n(x) } else { "" }, aria, f, hint: "–")
+                vr_num_ex(u, a, mut v, id, w, "", if on { kt_n(x) } else { "" }, false, aria, "", f, "–", "", .Noop, true)
             }, vr_none)
         }
         if auto && one { vr_auto_layout(u, a, mut v, ni) }
@@ -505,12 +558,12 @@ priv fn vr_auto_layout(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>,
     let down = l.mode is .Vertical
     if l.mode is .Grid {
         kt_row(mut v, "grid", true) { mut v =>
-            kt_cell(u, mut v, "c", "Columns", c) { mut v => vr_num(u, mut v, "grid-cols", c, "layer-grid", "${l.grid_cols.len()}", false, "Columns", "", .GridCols) }
-            kt_cell(u, mut v, "r", "Rows", c) { mut v => vr_num(u, mut v, "grid-rows", c, "layer-grid", "${l.grid_rows.len()}", false, "Rows", "", .GridRows) }
+            kt_cell(u, mut v, "c", "Columns", c) { mut v => vr_num(u, a, mut v, "grid-cols", c, "layer-grid", "${l.grid_cols.len()}", false, "Columns", "", .GridCols) }
+            kt_cell(u, mut v, "r", "Rows", c) { mut v => vr_num(u, a, mut v, "grid-rows", c, "layer-grid", "${l.grid_rows.len()}", false, "Rows", "", .GridRows) }
         }
         kt_row(mut v, "gaps", true) { mut v =>
-            kt_cell(u, mut v, "c", "Column gap", c) { mut v => vr_num(u, mut v, "gap", c, "gap-h", kt_n(l.gap), false, "Column gap", "", .Gap) }
-            kt_cell(u, mut v, "r", "Row gap", c) { mut v => vr_num(u, mut v, "cross-gap", c, "gap-v", kt_n(l.cross_gap), false, "Row gap", "", .CrossGap) }
+            kt_cell(u, mut v, "c", "Column gap", c) { mut v => vr_num(u, a, mut v, "gap", c, "gap-h", kt_n(l.gap), false, "Column gap", "", .Gap) }
+            kt_cell(u, mut v, "r", "Row gap", c) { mut v => vr_num(u, a, mut v, "cross-gap", c, "gap-v", kt_n(l.cross_gap), false, "Row gap", "", .CrossGap) }
         }
     } else {
         // The alignment box is two rows tall, with the gap fields beside it.
@@ -536,28 +589,30 @@ priv fn vr_auto_layout(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>,
                 }
             }
             v.col("gaps", ui.Box { w: .Fixed { pt: c }, h: .Hug, gap: 8.0 }) { mut v =>
-                kt_cell(u, mut v, "g", "Gap", c) { mut v => vr_num(u, mut v, "gap", c, if down { "gap-v" } else { "gap-h" }, if l.gap_auto { "Auto" } else { kt_n(l.gap) }, false, "Gap between items", "", .Gap) }
-                if l.mode is .Wrap { vr_num(u, mut v, "cross-gap", c, "gap-v", kt_n(l.cross_gap), false, "Gap between lines", "", .CrossGap) }
+                kt_cell(u, mut v, "g", "Gap", c) { mut v => vr_num(u, a, mut v, "gap", c, if down { "gap-v" } else { "gap-h" }, if l.gap_auto { "Auto" } else { kt_n(l.gap) }, false, "Gap between items", "", .Gap) }
+                if l.mode is .Wrap { vr_num(u, a, mut v, "cross-gap", c, "gap-v", kt_n(l.cross_gap), false, "Gap between lines", "", .CrossGap) }
             }
             v.col("space", ui.Box { w: .Fixed { pt: 24.0 }, h: .Hug, pad: kt_pad(0.0, 20.0, 0.0, 0.0) }) { mut v =>
                 kt_icon_btn(u, mut v, "b", "distribute-h", "Space between", .Ed(.ToggleGapAuto), pressed: l.gap_auto)
             }
         }
     }
-    let split = a.indep_pad || l.pad.left != l.pad.right || l.pad.top != l.pad.bottom
+    let split = a.indep_pad || l.pad.left != l.pad.right || l.pad.top != l.pad.bottom || editor.vb_pad_mixed_sides(a.d, a.d.nodes[ni])
     if split {
-        vr_four(u, mut v, "pads", ["Left", "Top", "Right", "Bottom"], { mut v, i, w =>
+        vr_four_vars(u, a, mut v, "pads", ["Left", "Top", "Right", "Bottom"],
+            ["pad-left", "pad-top", "pad-right", "pad-bottom"], ["Left padding", "Top padding", "Right padding", "Bottom padding"],
+            [.PadLeft, .PadTop, .PadRight, .PadBottom], { mut v, i, w =>
             match i {
-                0u64 => vr_side(u, mut v, "pad-left", w, "Left padding", l.pad.left, .PadLeft),
-                1u64 => vr_side(u, mut v, "pad-top", w, "Top padding", l.pad.top, .PadTop),
-                2u64 => vr_side(u, mut v, "pad-right", w, "Right padding", l.pad.right, .PadRight),
-                _ => vr_side(u, mut v, "pad-bottom", w, "Bottom padding", l.pad.bottom, .PadBottom),
+                0u64 => vr_side(u, a, mut v, "pad-left", w, "Left padding", l.pad.left, .PadLeft),
+                1u64 => vr_side(u, a, mut v, "pad-top", w, "Top padding", l.pad.top, .PadTop),
+                2u64 => vr_side(u, a, mut v, "pad-right", w, "Right padding", l.pad.right, .PadRight),
+                _ => vr_side(u, a, mut v, "pad-bottom", w, "Bottom padding", l.pad.bottom, .PadBottom),
             }
         }) { mut v => kt_icon_btn(u, mut v, "sides", "pad-sides", "Padding per side", .Ed(.ToggleIndependentPad), pressed: true) }
     } else {
         kt_row(mut v, "pad", true) { mut v =>
-            kt_cell(u, mut v, "h", "Padding", c) { mut v => vr_num(u, mut v, "pad-h", c, "pad-h", kt_n(l.pad.left), false, "Horizontal padding", "", .PadH) }
-            kt_cell(u, mut v, "v", "", c) { mut v => vr_num(u, mut v, "pad-v", c, "pad-v", kt_n(l.pad.top), false, "Vertical padding", "", .PadV) }
+            kt_cell(u, mut v, "h", "Padding", c) { mut v => vr_num(u, a, mut v, "pad-h", c, "pad-h", kt_n(l.pad.left), false, "Horizontal padding", "", .PadH) }
+            kt_cell(u, mut v, "v", "", c) { mut v => vr_num(u, a, mut v, "pad-v", c, "pad-v", kt_n(l.pad.top), false, "Vertical padding", "", .PadV) }
             kt_icon_btn(u, mut v, "sides", "pad-sides", "Padding per side", .Ed(.ToggleIndependentPad))
         }
     }
@@ -648,11 +703,16 @@ priv fn vr_appearance(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, 
     let r = n.radii
     let round = vr_has_radius(n.kind)
     let corners = match n.kind { .Rect | .Frame | .Component | .ComponentSet | .Instance | .Section | .Shader | .Code | .Pixel => true, _ => false }
-    let split = corners && (a.indep_radii || !r.is_uniform())
-    let bound = vr_bound(a, ni, "radius")
+    let split = corners && (a.indep_radii || !r.is_uniform() || editor.vb_radius_mixed_sides(a.d, n))
+    let vis_st = editor.vb_field_state(a, editor.VB_VISIBLE)
     // Fades the layer's own paint and leaves its effects alone, so it only matters with effects.
     let fills = !n.effects.is_empty() || n.fill_opacity < 0.999f32
     kt_section(u, mut v, "appearance", "Appearance", { mut v =>
+        if vis_st.can_offer || vis_st.is_bound() {
+            kt_icon_btn(u, mut v, "visvar", "variable-bind", "Apply variable to visibility",
+                .Ed(.OpenPopover(.VarBind { target: editor.VB_VISIBLE, idx: 0u32 })),
+                open: vis_st.open, disabled: !vis_st.can_edit, muted: !vis_st.is_bound(), accent: vis_st.is_bound(), tip: "Visibility variable")
+        }
         kt_icon_btn(u, mut v, "eye", if n.visible { "eye" } else { "eye-off" }, if n.visible { "Hide" } else { "Show" }, .Ed(.ToggleLayerVisible(n.id)))
         kt_icon_btn(u, mut v, "blendif", "sliders", "Blend If", .Ed(.OpenPopover(.BlendIf)), open: a.popover is .BlendIf, accent: n.blend_if.is_active())
         kt_icon_btn(u, mut v, "blend", "blend-mode", "Blend mode", .Ed(.OpenMenu(.BlendMode)), open: a.menu is .BlendMode, accent: !plain)
@@ -660,8 +720,8 @@ priv fn vr_appearance(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, 
         kt_row(mut v, "r1", true) { mut v =>
             kt_cell(u, mut v, "o", "Opacity", c) { mut v => vr_mixed(u, a, mut v, ni, "opacity", c, "opacity", "Opacity", "%", .Opacity) { m => m.opacity.to_f64() * 100.0 } }
             if round {
-                kt_cell(u, mut v, "r", if bound.is_empty() { "Corner radius" } else { bound }, c) { mut v =>
-                    if split { vr_num(u, mut v, "radius", c, "radius", kt_n(r.tl), !r.is_uniform(), "Corner radius", "", .Radius) }
+                kt_cell(u, mut v, "r", "Corner radius", c) { mut v =>
+                    if split { vr_num(u, a, mut v, "radius", c, "radius", kt_n(r.tl), !r.is_uniform(), "Corner radius", "", .Radius) }
                     else { vr_mixed(u, a, mut v, ni, "radius", c, "radius", "Corner radius", "", .Radius) { m => m.radii.tl } }
                 }
                 if corners { kt_icon_btn(u, mut v, "each", "radius-corners", "Individual corners", .Ed(.ToggleIndependentRadii), pressed: split) }
@@ -671,17 +731,22 @@ priv fn vr_appearance(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, 
         }
         if fills && round { kt_row(mut v, "r2", true) { mut v => vr_fill_opacity(u, a, mut v, ni, c) } }
         if split {
-            vr_four(u, mut v, "corners", ["TL", "TR", "BR", "BL"], { mut v, i, w =>
+            vr_four_vars(u, a, mut v, "corners", ["TL", "TR", "BR", "BL"],
+                ["radius-tl", "radius-tr", "radius-br", "radius-bl"], ["Top left radius", "Top right radius", "Bottom right radius", "Bottom left radius"],
+                [.RadiusTl, .RadiusTr, .RadiusBr, .RadiusBl], { mut v, i, w =>
                 match i {
-                    0u64 => vr_side(u, mut v, "radius-tl", w, "Top left radius", r.tl, .RadiusTl),
-                    1u64 => vr_side(u, mut v, "radius-tr", w, "Top right radius", r.tr, .RadiusTr),
-                    2u64 => vr_side(u, mut v, "radius-br", w, "Bottom right radius", r.br, .RadiusBr),
-                    _ => vr_side(u, mut v, "radius-bl", w, "Bottom left radius", r.bl, .RadiusBl),
+                    0u64 => vr_side(u, a, mut v, "radius-tl", w, "Top left radius", r.tl, .RadiusTl),
+                    1u64 => vr_side(u, a, mut v, "radius-tr", w, "Top right radius", r.tr, .RadiusTr),
+                    2u64 => vr_side(u, a, mut v, "radius-br", w, "Bottom right radius", r.br, .RadiusBr),
+                    _ => vr_side(u, a, mut v, "radius-bl", w, "Bottom left radius", r.bl, .RadiusBl),
                 }
             }) { mut v => kt_icon_btn(u, mut v, "smooth", "corner-smooth", "Corner smoothing", .Ed(.OpenPopover(.CornerSmooth)), open: a.popover is .CornerSmooth, accent: r.smoothing > 0.0) }
         }
         if !plain {
             kt_pair(u, mut v, "mode", "Blend", c) { mut v => kt_select_btn(u, mut v, "b", .Fill, n.blend.label(), a.menu is .BlendMode, .Ed(.OpenMenu(.BlendMode))) }
+        }
+        if vis_st.is_bound() {
+            kt_pair(u, mut v, "vis", "Visibility", c) { mut v => kt_var_field(u, mut v, "visible", .Fill, "Visibility", vis_st, false) }
         }
     }
 }
@@ -692,11 +757,11 @@ priv fn vr_shape(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: u
     if a.d.nodes[ni].kind is .Ellipse {
         kt_section(u, mut v, "arc", "Arc", vr_none) { mut v =>
             kt_row(mut v, "r1", true) { mut v =>
-                kt_cell(u, mut v, "a", "Start", c) { mut v => vr_num(u, mut v, "arc-start", c, "angle", kt_n(s.arc_start), false, "Arc start", "°", .ArcStart) }
-                kt_cell(u, mut v, "b", "Sweep", c) { mut v => vr_num(u, mut v, "arc-sweep", c, "angle", kt_n(s.arc_sweep), false, "Arc sweep", "°", .ArcSweep) }
+                kt_cell(u, mut v, "a", "Start", c) { mut v => vr_num(u, a, mut v, "arc-start", c, "angle", kt_n(s.arc_start), false, "Arc start", "°", .ArcStart) }
+                kt_cell(u, mut v, "b", "Sweep", c) { mut v => vr_num(u, a, mut v, "arc-sweep", c, "angle", kt_n(s.arc_sweep), false, "Arc sweep", "°", .ArcSweep) }
             }
             kt_row(mut v, "r2", true) { mut v =>
-                kt_cell(u, mut v, "a", "Hole", c) { mut v => vr_num(u, mut v, "arc-inner", c, "layer-ellipse", geom.fmt_num(s.arc_inner * 100.0, 0u32), false, "Hole size", "%", .ArcInner) }
+                kt_cell(u, mut v, "a", "Hole", c) { mut v => vr_num(u, a, mut v, "arc-inner", c, "layer-ellipse", geom.fmt_num(s.arc_inner * 100.0, 0u32), false, "Hole size", "%", .ArcInner) }
             }
         }
         return
@@ -705,8 +770,8 @@ priv fn vr_shape(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: u
     kt_section(u, mut v, "shape", if star { "Star" } else { "Polygon" }, vr_none) { mut v =>
         kt_row(mut v, "r1", true) { mut v =>
             let name = if star { "Points" } else { "Sides" }
-            kt_cell(u, mut v, "a", name, c) { mut v => vr_num(u, mut v, "point-count", c, if star { "layer-star" } else { "layer-polygon" }, "${s.point_count}", false, name, "", .PointCount) }
-            if star { kt_cell(u, mut v, "b", "Ratio", c) { mut v => vr_num(u, mut v, "star-ratio", c, "layer-star", geom.fmt_num(s.star_ratio * 100.0, 1u32), false, "Inner ratio", "%", .StarRatio) } }
+            kt_cell(u, mut v, "a", name, c) { mut v => vr_num(u, a, mut v, "point-count", c, if star { "layer-star" } else { "layer-polygon" }, "${s.point_count}", false, name, "", .PointCount) }
+            if star { kt_cell(u, mut v, "b", "Ratio", c) { mut v => vr_num(u, a, mut v, "star-ratio", c, "layer-star", geom.fmt_num(s.star_ratio * 100.0, 1u32), false, "Inner ratio", "%", .StarRatio) } }
         }
     }
 }
@@ -722,6 +787,8 @@ priv fn vr_weight_name(w: u16) -> str {
 
 /// The family's own weights. Unlike other selects this one sends the weight, not its place.
 priv fn vr_weight_select(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, w: f32, s: doc.TextStyle, weight: u16, mixed: bool) {
+    let fw_st = editor.vb_field_state(a, editor.VB_FONT_WEIGHT)
+    if fw_st.is_bound() { kt_var_field(u, mut v, "font-weight", .Fixed { pt: w }, "Font weight", fw_st, false); return }
     let list: Vec<u16> = [400u16, 700u16]
     if a.fonts.find_by_name(s.font_family) is .Some(at) {
         if !a.fonts.entries[at].weights.is_empty() { list = a.fonts.entries[at].weights.clone() }
@@ -735,11 +802,25 @@ priv fn vr_weight_select(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg
         values.push("${list[i]}")
         if !mixed && list[i] == weight { now = i.to_u32() }
     }
-    if mixed {
-        let open = match u.select { .Some(sel) => sel.id == "font-weight", .None => false }
-        kt_select_btn(u, mut v, "font-weight", .Fixed { pt: w }, "Mixed", open, .OpenSelect(KtSelect { id: "font-weight", names: move names, values: move values, active: KT_NONE, msg: .SetFontWeight }))
-    } else {
-        kt_select(u, mut v, "font-weight", .Fixed { pt: w }, names.view_of(), values.view_of(), now, .SetFontWeight)
+    let open = match u.select { .Some(sel) => sel.id == "font-weight", .None => false }
+    let label = if mixed { "Mixed" } else if now.to_u64() < names.len() { names[now.to_u64()].clone() } else { "–" }
+    let sel_msg = DesktopMsg.OpenSelect(KtSelect { id: "font-weight", names: move names, values: move values, active: if mixed { KT_NONE } else { now }, msg: .SetFontWeight })
+    if !fw_st.can_offer {
+        kt_select_btn(u, mut v, "font-weight", .Fixed { pt: w }, label, open, move sel_msg)
+        return
+    }
+    let p = u.k.p
+    let st = v.style(ui.Style { bg: .Some(if open { p.bg_3 } else { p.bg_2 }), hover_bg: .Some(p.bg_3), radius: R_MD, pad: kt_pad(8.0, 0.0, 0.0, 0.0) })
+    v.row("font-weight", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center, style: st }) { mut v =>
+        v.on_click(move sel_msg)
+        kt_text(u, mut v, "t", label, .Fill, if mixed { p.text_2 } else { p.text })
+        let row_id = v.scope_id()
+        if fw_st.open || v.hover_within(row_id) {
+            kt_icon_btn(u, mut v, "vb", "variable-bind", "Apply variable to Font weight",
+                .Ed(.OpenPopover(.VarBind { target: editor.VB_FONT_WEIGHT, idx: 0u32 })),
+                w: 16.0, h: 16.0, open: fw_st.open, muted: true, tip: "Apply variable")
+        }
+        kt_icon(u, mut v, "ic", "chevron-down", 18.0, p.icon_2_rgba)
     }
 }
 
@@ -749,16 +830,41 @@ priv fn vr_text(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: u6
     let (w_now, w_mixed) = editor.text_weight_state(a, ni)
     let c = kt_col(u.layout.right_w)
     let wide = kt_wide(u.layout.right_w)
-    kt_section(u, mut v, "text", "Typography", { mut v => vr_styles_btn(u, mut v) }) { mut v =>
+    let txt_st = editor.vb_field_state(a, editor.VB_TEXT)
+    let ff_st = editor.vb_field_state(a, editor.VB_FONT_FAMILY)
+    kt_section(u, mut v, "text", "Typography", { mut v =>
+        if txt_st.can_offer || txt_st.is_bound() {
+            kt_icon_btn(u, mut v, "txtvar", "variable-bind", "Apply variable to text",
+                .Ed(.OpenPopover(.VarBind { target: editor.VB_TEXT, idx: 0u32 })),
+                open: txt_st.open, disabled: !txt_st.can_edit, muted: !txt_st.is_bound(), accent: txt_st.is_bound(), tip: "Text variable")
+        }
+        vr_styles_btn(u, mut v)
+    }) { mut v =>
         vr_style_pill(u, mut v, vr_style_name(a, a.d.nodes[ni].text_style_id))
-        kt_row(mut v, "font", false) { mut v => kt_select_btn(u, mut v, "font-family", .Fixed { pt: wide }, s.font_family, a.popover is .FontPicker, .Ed(.OpenFontPicker)) }
+        if txt_st.is_bound() {
+            kt_row(mut v, "content", true) { mut v =>
+                kt_cell(u, mut v, "c", "Content", wide) { mut v => kt_var_field(u, mut v, "text-content", .Fixed { pt: wide }, "Text content", txt_st, true) }
+            }
+        }
+        kt_row(mut v, "font", false) { mut v =>
+            if ff_st.is_bound() {
+                kt_var_field(u, mut v, "font-family", .Fixed { pt: wide }, "Font family", ff_st, true)
+            } else {
+                kt_select_btn(u, mut v, "font-family", .Fixed { pt: wide }, s.font_family, a.popover is .FontPicker, .Ed(.OpenFontPicker))
+                if ff_st.can_offer {
+                    kt_icon_btn(u, mut v, "ffvar", "variable-bind", "Apply variable to font family",
+                        .Ed(.OpenPopover(.VarBind { target: editor.VB_FONT_FAMILY, idx: 0u32 })),
+                        open: ff_st.open, muted: true, tip: "Apply variable")
+                }
+            }
+        }
         kt_row(mut v, "size", false) { mut v =>
             vr_weight_select(u, a, mut v, c, s, w_now, w_mixed)
-            vr_num(u, mut v, "font-size", c, "layer-text", kt_n(s.font_size), false, "Font size", "", .FontSize)
+            vr_num(u, a, mut v, "font-size", c, "layer-text", kt_n(s.font_size), false, "Font size", "", .FontSize)
         }
         kt_row(mut v, "space", true) { mut v =>
-            kt_cell(u, mut v, "l", "Line height", c) { mut v => vr_num(u, mut v, "line-height", c, "line-height", if s.line_height_auto { "Auto" } else { kt_n(s.line_height) }, false, "Line height", if s.line_height_pct && !s.line_height_auto { "%" } else { "" }, .LineHeight) }
-            kt_cell(u, mut v, "s", "Letter spacing", c) { mut v => vr_num(u, mut v, "letter-spacing", c, "letter-spacing", kt_n(s.letter_spacing), false, "Letter spacing", if s.letter_spacing_pct { "%" } else { "" }, .LetterSpacing) }
+            kt_cell(u, mut v, "l", "Line height", c) { mut v => vr_num(u, a, mut v, "line-height", c, "line-height", if s.line_height_auto { "Auto" } else { kt_n(s.line_height) }, false, "Line height", if s.line_height_pct && !s.line_height_auto { "%" } else { "" }, .LineHeight) }
+            kt_cell(u, mut v, "s", "Letter spacing", c) { mut v => vr_num(u, a, mut v, "letter-spacing", c, "letter-spacing", kt_n(s.letter_spacing), false, "Letter spacing", if s.letter_spacing_pct { "%" } else { "" }, .LetterSpacing) }
         }
         kt_row(mut v, "align", true) { mut v =>
             kt_cell(u, mut v, "h", "Alignment", c) { mut v =>
@@ -785,7 +891,7 @@ priv fn vr_text(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: u6
                     KtItem { label: "Fixed size", icon: "text-fixed" },
                 ], match t.auto_resize { .WidthAndHeight => 0u32, .Height => 1u32, .Fixed | .Truncate => 2u32 }) { i => .Ed(.SetTextAutoResize(i)) }
             }
-            kt_cell(u, mut v, "p", "Paragraph", c) { mut v => vr_num(u, mut v, "para-spacing", c, "para-spacing", kt_n(s.para_spacing), false, "Paragraph spacing", "", .ParaSpacing) }
+            kt_cell(u, mut v, "p", "Paragraph", c) { mut v => vr_num(u, a, mut v, "para-spacing", c, "para-spacing", kt_n(s.para_spacing), false, "Paragraph spacing", "", .ParaSpacing) }
         }
         let under = s.decor is .Underline || s.decor is .Both
         let struck = s.decor is .Strikethrough || s.decor is .Both
@@ -924,8 +1030,8 @@ priv fn vr_stroke(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: 
             }
         }
         kt_row(mut v, "wd", true) { mut v =>
-            kt_cell(u, mut v, "w", "Weight", c) { mut v => vr_num(u, mut v, "stroke-weight", c, "stroke-weight", kt_n(if s.per_side { s.sides.top } else { s.weight }), uneven, "Stroke weight", "", .StrokeWeight { idx: 0u32 }) }
-            kt_cell(u, mut v, "d", "Dash", c) { mut v => vr_num(u, mut v, "stroke-dash", c, "stroke-dash", if s.dash.is_empty() { "0" } else { kt_n(s.dash[0u64]) }, false, "Dash length", "", .StrokeDash { idx: 0u32 }) }
+            kt_cell(u, mut v, "w", "Weight", c) { mut v => vr_num(u, a, mut v, "stroke-weight", c, "stroke-weight", kt_n(if s.per_side { s.sides.top } else { s.weight }), uneven, "Stroke weight", "", .StrokeWeight { idx: 0u32 }) }
+            kt_cell(u, mut v, "d", "Dash", c) { mut v => vr_num(u, a, mut v, "stroke-dash", c, "stroke-dash", if s.dash.is_empty() { "0" } else { kt_n(s.dash[0u64]) }, false, "Dash length", "", .StrokeDash { idx: 0u32 }) }
             kt_icon_btn(u, mut v, "set", "settings", "Stroke settings", .Ed(.OpenPopover(.StrokeSettings { idx: 0u32 })), open: a.popover is .StrokeSettings(_))
         }
         if a.mode is .Draw { vr_stroke_draw(u, mut v, s) }
@@ -933,10 +1039,10 @@ priv fn vr_stroke(u: DesktopApp, a: editor.App, mut v: ui.View<DesktopMsg>, ni: 
             if s.per_side {
                 vr_four(u, mut v, "sides", ["Left", "Top", "Right", "Bottom"], { mut v, i, w =>
                     match i {
-                        0u64 => vr_side(u, mut v, "stroke-left", w, "Left stroke", s.sides.left, .StrokeLeft { idx: 0u32 }),
-                        1u64 => vr_side(u, mut v, "stroke-top", w, "Top stroke", s.sides.top, .StrokeTop { idx: 0u32 }),
-                        2u64 => vr_side(u, mut v, "stroke-right", w, "Right stroke", s.sides.right, .StrokeRight { idx: 0u32 }),
-                        _ => vr_side(u, mut v, "stroke-bottom", w, "Bottom stroke", s.sides.bottom, .StrokeBottom { idx: 0u32 }),
+                        0u64 => vr_side(u, a, mut v, "stroke-left", w, "Left stroke", s.sides.left, .StrokeLeft { idx: 0u32 }),
+                        1u64 => vr_side(u, a, mut v, "stroke-top", w, "Top stroke", s.sides.top, .StrokeTop { idx: 0u32 }),
+                        2u64 => vr_side(u, a, mut v, "stroke-right", w, "Right stroke", s.sides.right, .StrokeRight { idx: 0u32 }),
+                        _ => vr_side(u, a, mut v, "stroke-bottom", w, "Bottom stroke", s.sides.bottom, .StrokeBottom { idx: 0u32 }),
                     }
                 }, vr_none)
             }

@@ -965,6 +965,8 @@ pub struct KtSend {
     pub cancel: Option<editor.Msg> = .None
     /// Gets the arrows, Page Up, Page Down and Return, for a field that steers a list.
     pub keys: Option<editor.Msg> = .None
+    /// True when typing `=` in a numeric field should open its variable picker.
+    pub var_eq: bool = false
 }
 
 /// The field being typed in. Its text is held here until it is committed.
@@ -977,6 +979,8 @@ pub struct KtDraft {
     pub fresh: bool = false
     /// False once the editor has changed the value under it, so its own text shows again.
     pub held: bool = false
+    /// The field a press elsewhere just left, so a button that press landed on stays put.
+    pub left: str = ""
 }
 
 /// The bare text input. Everything around it is drawn by the caller.
@@ -1050,16 +1054,79 @@ pub struct KtNumO {
     /// Hug or Fill at the end of W and H, with the message that turns it back to a fixed size.
     pub mode: str = ""
     pub on_mode: editor.Msg = .Noop
+    /// Opens the variable picker (shown on hover/focus when unbound, or on clicking the chip).
+    pub on_var: Option<editor.Msg> = .None
+    pub var_open: bool = false
+    pub var_name: str = ""
+    pub var_val: str = ""
+    pub var_tip: str = ""
+    pub var_mixed: bool = false
+    pub var_compact: bool = false
+    pub on_var_detach: Option<editor.Msg> = .None
+}
+
+/// The 18 pt bound-variable pill drawn inside a 24 pt field.
+pub fn kt_var_pill(
+    u: DesktopApp, mut v: ui.View<DesktopMsg>, aria: str, name: str, val: str, tip: str,
+    mixed: bool, compact: bool, on_var: Option<editor.Msg>, on_detach: Option<editor.Msg>,
+) {
+    let p = u.k.p
+    let can_open = on_var.is_some()
+    let pill = v.style(ui.Style { bg: .Some(p.bg), border: .Some(p.border), border_w: 1.0, radius: R_SM, pad: kt_pad(0.0, 0.0, 1.0, 0.0) })
+    let pill_id = v.scope_id().child("var")
+    let show_det = on_detach.is_some() && v.hover_within(pill_id)
+    v.row("var", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center, style: pill }) { mut v =>
+        let px = if compact { 0.0 } else { 3.0 }
+        let bs = v.style(if can_open { ui.Style { hover_bg: .Some(p.hover), radius: R_XS, pad: ui.Insets.xy(px, 0.0) } }
+            else { ui.Style { radius: R_XS, pad: ui.Insets.xy(px, 0.0) } })
+        let g = v.open_row("btn", ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, align: .Center, justify: if compact { .Center } else { .Start }, gap: 4.0, style: bs })
+        if on_var is .Some(m) { v.on_click(.Ed(m)) }
+        if compact {
+            kt_icon(u, mut v, "ic", "variable-bind", 16.0, if mixed || !can_open { p.icon_2_rgba } else { p.icon_rgba })
+        } else {
+            let ink = if mixed || !can_open { p.text_2 } else { p.text }
+            kt_text_as(mut v, "t", name, .Fill, 16.0, TEXT_LABEL_PT, u.k.f_reg, ink, .Left)
+            if !val.is_empty() {
+                v.row("vw", ui.Box { w: .Hug, max_w: 72.0, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
+                    kt_text_as(mut v, "v", val, .Hug, 16.0, TEXT_LABEL_PT, u.k.f_reg, p.text_2, .Right)
+                }
+            }
+        }
+        v.end(move g)
+        v.describe_click_label(if mixed { "$aria, mixed variables" } else { "$aria, variable $name" })
+        kt_tip(u, v.scope_id().child("btn"), if tip.is_empty() { name } else { tip })
+        if show_det && on_detach is .Some(dm) {
+            let ds = v.style(ui.Style { hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), radius: R_XS })
+            let dg = v.open_row("det", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: ds })
+            v.on_click(.Ed(dm))
+            kt_icon(u, mut v, "ic", "detach", 12.0, p.icon_2_rgba)
+            v.end(move dg)
+            v.describe_click_label("Detach variable from $aria")
+            kt_tip(u, v.scope_id().child("det"), "Detach variable")
+        }
+    }
+}
+
+/// A standalone 24 pt field holding a bound variable chip.
+pub fn kt_var_field(u: DesktopApp, mut v: ui.View<DesktopMsg>, id: str, w: ui.Sizing, aria: str, st: editor.VbField, show_val: bool) {
+    let fs = v.style(kt_field_style(u, false))
+    let on_var: Option<editor.Msg> = if st.can_edit { .Some(.OpenPopover(.VarBind { target: st.target, idx: 0u32 })) } else { .None }
+    let on_det: Option<editor.Msg> = if st.can_edit { .Some(.DetachVar(st.target)) } else { .None }
+    v.row(id, ui.Box { w, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: fs }) { mut v =>
+        kt_var_pill(u, mut v, aria, st.name, if show_val && !st.mixed { st.value } else { "" }, st.tip, st.mixed, false, on_var, on_det)
+    }
 }
 
 /// A number bound to one editor field. Its label drags to change the value.
 pub fn kt_num_field(u: DesktopApp, mut v: ui.View<DesktopMsg>, id: str, w: f32, value: str, aria: str, f: editor.NumField, o: KtNumO = KtNumO {}) {
-    kt_value_field(u, mut v, id, w, value, aria, KtSend { msg: .CommitNum(f), num: .Some(f) }, o)
+    let var_eq = o.var_name.is_empty() && o.on_var.is_some()
+    kt_value_field(u, mut v, id, w, value, aria, KtSend { msg: .CommitNum(f), num: .Some(f), var_eq }, o)
 }
 
 pub fn kt_value_field(u: DesktopApp, mut v: ui.View<DesktopMsg>, id: str, w: f32, value: str, aria: str, send: KtSend, o: KtNumO = KtNumO {}) {
     let p = u.k.p
-    let mine = u.draft.id == id
+    let bound = !o.var_name.is_empty()
+    let mine = !bound && u.draft.id == id
     let st = v.style(kt_field_style(u, mine))
     let text = if o.mixed { "Mixed" } else if o.unit.is_empty() || value.is_empty() { value.clone() } else { "$value${o.unit}" }
     v.row(id, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center, style: st }) { mut v =>
@@ -1071,17 +1138,30 @@ pub fn kt_value_field(u: DesktopApp, mut v: ui.View<DesktopMsg>, id: str, w: f32
                 kt_icon(u, mut v, "ic", o.lead, 24.0, p.icon_2_rgba)
             }
             v.end(move g)
-            if send.num is .Some(f) {
+            if !bound && send.num is .Some(f) {
                 v.on_drag { ev => .Some(.Drag { start: .StartScrub(f), ev }) }
                 kt_cursor(u, v.scope_id().child("lead"), .ResizeEW)
             }
         }
+        if bound {
+            if o.lead.is_empty() { v.spacer("vl", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 }) }
+            kt_var_pill(u, mut v, aria, o.var_name, o.var_val, o.var_tip, o.var_mixed, o.var_compact, o.on_var, o.on_var_detach)
+            v.spacer("vr", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+            return
+        }
+        let row_id = v.scope_id()
+        let show_vb = !o.var_compact && o.on_var.is_some() && (mine || o.var_open || v.hover_within(row_id))
         kt_input(u, mut v, id, text, if !o.hint.is_empty() { o.hint } else { aria }, send, if o.mixed { p.text_2 } else { p.text }, TEXT_BODY_PT, u.k.f_reg, if o.lead.is_empty() { 8.0 } else { 0.0 })
+        if show_vb && o.on_var is .Some(vm) {
+            kt_icon_btn(u, mut v, "vb", "variable-bind", "Apply variable to $aria", .Ed(vm),
+                w: 16.0, h: 16.0, open: o.var_open, muted: true, tip: "Apply variable", keys: "=")
+            v.spacer("vsp", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+        }
         if !o.suffix.is_empty() && !o.mixed {
             kt_text(u, mut v, "suf", o.suffix, .Hug, p.text_2)
             v.spacer("sp", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
         }
-        if !o.mode.is_empty() {
+        if !o.mode.is_empty() && !show_vb {
             let ms = v.style(ui.Style { hover_bg: .Some(p.bg_3), radius: R_SM, pad: ui.Insets.xy(4.0, 0.0) })
             v.row("mode", ui.Box { w: .Hug, h: .Fixed { pt: 16.0 }, align: .Center, style: ms }) { mut v =>
                 v.on_click(.Ed(o.on_mode))

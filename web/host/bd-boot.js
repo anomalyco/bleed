@@ -1972,6 +1972,8 @@ export async function bootEditor(root = document.getElementById("app"), opts = {
   on(canvasEl, "mousedown", keepTextFocus);
   const rightDock = '.bd-dock[data-side="right"]';
   on(root, "mousedown", (e) => {
+    // This trigger shows only while its field has focus, which Safari drops on press.
+    if (e.target?.closest?.(".bd-cell-var")) { e.preventDefault(); return; }
     if (!text.isTextEditOpen() || e.button !== 0 || isEditable(e.target)) return;
     const button = e.target?.closest?.("button");
     if (button?.closest(`${rightDock}, .bd-popover, .bd-hud`) &&

@@ -1,0 +1,1406 @@
+/// Shared variable-binding logic for the design panel (web and desktop).
+/// Stores the same canonical `doc.VarBinding` entries as `token.bind`.
+namespace editor
+
+// `PopoverKind.VarBind.target` ids. 0..=2 stay reserved for color paint/effect slots.
+pub const VB_NONE: u32 = 0u32
+pub const VB_FILL: u32 = 0u32
+pub const VB_STROKE: u32 = 1u32
+pub const VB_EFFECT: u32 = 2u32
+pub const VB_X: u32 = 10u32
+pub const VB_Y: u32 = 11u32
+pub const VB_W: u32 = 12u32
+pub const VB_H: u32 = 13u32
+pub const VB_MIN_W: u32 = 14u32
+pub const VB_MAX_W: u32 = 15u32
+pub const VB_MIN_H: u32 = 16u32
+pub const VB_MAX_H: u32 = 17u32
+pub const VB_ROTATION: u32 = 18u32
+pub const VB_OPACITY: u32 = 19u32
+pub const VB_RADIUS: u32 = 20u32
+pub const VB_RADIUS_TL: u32 = 21u32
+pub const VB_RADIUS_TR: u32 = 22u32
+pub const VB_RADIUS_BR: u32 = 23u32
+pub const VB_RADIUS_BL: u32 = 24u32
+pub const VB_GAP: u32 = 25u32
+pub const VB_ROW_GAP: u32 = 26u32
+pub const VB_PAD_X: u32 = 27u32
+pub const VB_PAD_Y: u32 = 28u32
+pub const VB_PAD_TOP: u32 = 29u32
+pub const VB_PAD_RIGHT: u32 = 30u32
+pub const VB_PAD_BOTTOM: u32 = 31u32
+pub const VB_PAD_LEFT: u32 = 32u32
+pub const VB_STROKE_WEIGHT: u32 = 33u32
+pub const VB_FONT_SIZE: u32 = 34u32
+pub const VB_LINE_HEIGHT: u32 = 35u32
+pub const VB_LETTER_SPACING: u32 = 36u32
+pub const VB_PARA_SPACING: u32 = 37u32
+pub const VB_FONT_WEIGHT: u32 = 38u32
+pub const VB_VISIBLE: u32 = 39u32
+pub const VB_TEXT: u32 = 40u32
+pub const VB_FONT_FAMILY: u32 = 41u32
+
+@derive(Copy, Eq, Show)
+pub enum VbBind {
+    None
+    One(geom.NodeId)
+    Mixed
+}
+
+/// Inspector state for one bindable field across the current selection.
+pub struct VbField {
+    pub target: u32 = 0u32
+    /// True when the field can show an "Apply variable" trigger (matching variable exists and editable).
+    pub can_offer: bool = false
+    /// True when at least one fitting selected layer can be edited (unlocked, writable file).
+    pub can_edit: bool = false
+    /// True while this field's `VarBind` popover is open.
+    pub open: bool = false
+    /// True when bound to differing variables (or partly bound).
+    pub mixed: bool = false
+    pub var_id: geom.NodeId = geom.NodeId { peer: 0u64, seq: 0u64 }
+    /// Variable name when bound, `"Mixed"` when mixed, `""` when unbound.
+    pub name: str = ""
+    /// Formatted resolved value in the layer's mode (empty when unbound or mixed).
+    pub value: str = ""
+    /// Tooltip text for the bound chip.
+    pub tip: str = ""
+}
+
+pub fn VbField.is_bound(s: VbField) -> bool { !s.name.is_empty() }
+
+/// One visible variable row in the `VarBind` popover.
+pub struct VbRow {
+    pub var_id: geom.NodeId
+    pub name: str
+    pub value: str
+    pub swatch_css: str
+    pub color: Option<geom.Color>
+    pub icon: str
+    /// Collection title, set only on the first matching row of each collection.
+    pub group: str
+    pub current: bool
+}
+
+/// Shared view model for the `VarBind` popover on web and desktop.
+pub struct VbPickerVm {
+    pub title: str
+    pub kind: doc.VarKind
+    pub any_of_kind: bool
+    pub can_detach: bool
+    pub hot: u32
+    pub rows: Vec<VbRow>
+}
+
+pub fn vb_norm_prop(prop: str) -> str {
+    agent.canon_bind_prop(std.text.ascii_lower_str(prop.trim()))
+}
+
+pub fn vb_target_for_num(f: NumField) -> u32 {
+    match f {
+        .X => VB_X,
+        .Y => VB_Y,
+        .W => VB_W,
+        .H => VB_H,
+        .MinW => VB_MIN_W,
+        .MaxW => VB_MAX_W,
+        .MinH => VB_MIN_H,
+        .MaxH => VB_MAX_H,
+        .Rotation => VB_ROTATION,
+        .Opacity => VB_OPACITY,
+        .Radius => VB_RADIUS,
+        .RadiusTl => VB_RADIUS_TL,
+        .RadiusTr => VB_RADIUS_TR,
+        .RadiusBr => VB_RADIUS_BR,
+        .RadiusBl => VB_RADIUS_BL,
+        .Gap => VB_GAP,
+        .CrossGap => VB_ROW_GAP,
+        .PadH => VB_PAD_X,
+        .PadV => VB_PAD_Y,
+        .PadTop => VB_PAD_TOP,
+        .PadRight => VB_PAD_RIGHT,
+        .PadBottom => VB_PAD_BOTTOM,
+        .PadLeft => VB_PAD_LEFT,
+        .StrokeWeight { idx } => if idx == 0u32 { VB_STROKE_WEIGHT } else { VB_NONE },
+        .FontSize => VB_FONT_SIZE,
+        .LineHeight => VB_LINE_HEIGHT,
+        .LetterSpacing => VB_LETTER_SPACING,
+        .ParaSpacing => VB_PARA_SPACING,
+        _ => VB_NONE,
+    }
+}
+
+pub fn vb_prop(target: u32) -> str {
+    match target {
+        0u32 => "fill",
+        1u32 => "stroke",
+        10u32 => "x",
+        11u32 => "y",
+        12u32 => "w",
+        13u32 => "h",
+        14u32 => "min_w",
+        15u32 => "max_w",
+        16u32 => "min_h",
+        17u32 => "max_h",
+        18u32 => "rotation",
+        19u32 => "opacity",
+        20u32 => "radius",
+        21u32 => "radius_tl",
+        22u32 => "radius_tr",
+        23u32 => "radius_br",
+        24u32 => "radius_bl",
+        25u32 => "gap",
+        26u32 => "row_gap",
+        27u32 => "pad_x",
+        28u32 => "pad_y",
+        29u32 => "pad_top",
+        30u32 => "pad_right",
+        31u32 => "pad_bottom",
+        32u32 => "pad_left",
+        33u32 => "stroke_weight",
+        34u32 => "font_size",
+        35u32 => "line_height",
+        36u32 => "letter_spacing",
+        37u32 => "para_spacing",
+        38u32 => "font_weight",
+        39u32 => "visible",
+        40u32 => "text",
+        41u32 => "font_family",
+        _ => "",
+    }
+}
+
+pub fn vb_title(target: u32) -> str {
+    match target {
+        0u32 => "Fill",
+        1u32 => "Stroke",
+        2u32 => "Effect",
+        10u32 => "X position",
+        11u32 => "Y position",
+        12u32 => "Width",
+        13u32 => "Height",
+        14u32 => "Min width",
+        15u32 => "Max width",
+        16u32 => "Min height",
+        17u32 => "Max height",
+        18u32 => "Rotation",
+        19u32 => "Opacity",
+        20u32 => "Corner radius",
+        21u32 => "Top left radius",
+        22u32 => "Top right radius",
+        23u32 => "Bottom right radius",
+        24u32 => "Bottom left radius",
+        25u32 => "Gap",
+        26u32 => "Row gap",
+        27u32 => "Horizontal padding",
+        28u32 => "Vertical padding",
+        29u32 => "Top padding",
+        30u32 => "Right padding",
+        31u32 => "Bottom padding",
+        32u32 => "Left padding",
+        33u32 => "Stroke weight",
+        34u32 => "Font size",
+        35u32 => "Line height",
+        36u32 => "Letter spacing",
+        37u32 => "Paragraph spacing",
+        38u32 => "Font weight",
+        39u32 => "Visibility",
+        40u32 => "Text content",
+        41u32 => "Font family",
+        _ => "Variables",
+    }
+}
+
+pub fn vb_kind(target: u32) -> doc.VarKind {
+    if target <= 2u32 { return .Color }
+    match target {
+        39u32 => .Bool,
+        40u32 | 41u32 => .String,
+        _ => .Number,
+    }
+}
+
+pub fn vb_empty_title(kind: doc.VarKind) -> str {
+    match kind {
+        .Color => "No color variables",
+        .Number => "No number variables",
+        .String => "No string variables",
+        .Bool => "No boolean variables",
+    }
+}
+
+priv fn vb_field_id(target: u32) -> str {
+    match target {
+        10u32 => "x", 11u32 => "y", 12u32 => "w", 13u32 => "h",
+        14u32 => "min-w", 15u32 => "max-w", 16u32 => "min-h", 17u32 => "max-h",
+        18u32 => "rotation", 19u32 => "opacity",
+        20u32 => "radius", 21u32 => "radius-tl", 22u32 => "radius-tr", 23u32 => "radius-br", 24u32 => "radius-bl",
+        25u32 => "gap", 26u32 => "cross-gap",
+        27u32 => "pad-h", 28u32 => "pad-v",
+        29u32 => "pad-top", 30u32 => "pad-right", 31u32 => "pad-bottom", 32u32 => "pad-left",
+        33u32 => "stroke-weight",
+        34u32 => "font-size", 35u32 => "line-height", 36u32 => "letter-spacing", 37u32 => "para-spacing",
+        38u32 => "font-weight", 39u32 => "visible", 40u32 => "text-content", 41u32 => "font-family",
+        _ => "",
+    }
+}
+
+pub fn vb_opener_sel(target: u32) -> str {
+    let id = vb_field_id(target)
+    if id.is_empty() { return "" }
+    if target == VB_VISIBLE {
+        return ".bd-right [data-field='visible'] .bd-var-btn, .bd-right [aria-label='Apply variable to visibility']"
+    }
+    if target == VB_TEXT {
+        return ".bd-right [data-field='text-content'] .bd-var-btn, .bd-right [aria-label='Apply variable to text']"
+    }
+    if target == VB_FONT_FAMILY {
+        return ".bd-right [data-field='font-family'] .bd-var-btn, .bd-right button[data-field='font-family']"
+    }
+    ".bd-right [data-field='$id'] :is(.bd-var-btn, .bd-input, select, .bd-field-var)"
+}
+
+priv fn vb_override_field(target: u32) -> str {
+    match target {
+        10u32 => "x",
+        11u32 => "y",
+        12u32 => "w",
+        13u32 => "h",
+        18u32 => "rotation",
+        19u32 => "opacity",
+        20u32 | 21u32 | 22u32 | 23u32 | 24u32 => "radii",
+        33u32 => "strokes",
+        34u32 | 35u32 | 36u32 | 37u32 | 38u32 | 41u32 => "text_style",
+        39u32 => "visible",
+        40u32 => "text",
+        _ => "layout",
+    }
+}
+
+priv fn vb_is_text_target(target: u32) -> bool {
+    (target >= VB_FONT_SIZE && target <= VB_FONT_WEIGHT) || target == VB_TEXT || target == VB_FONT_FAMILY
+}
+
+priv fn vb_in_flow(d: doc.Doc, n: doc.Node) -> bool {
+    if n.layout.abs_in_flow { return false }
+    match d.idx_of(n.parent) {
+        .Some(pi) => !d.nodes[pi].deleted && !(d.nodes[pi].layout.mode is .Free),
+        .None => false,
+    }
+}
+
+priv fn vb_has_radius(k: doc.NodeKind) -> bool {
+    match k {
+        .Rect | .Frame | .Component | .ComponentSet | .Instance | .Section
+        | .Polygon | .Star | .Shader | .Code | .Pixel | .Vector | .Boolean => true,
+        _ => false,
+    }
+}
+
+priv fn vb_has_corners(k: doc.NodeKind) -> bool {
+    match k {
+        .Rect | .Frame | .Component | .ComponentSet | .Instance | .Section | .Shader | .Code | .Pixel => true,
+        _ => false,
+    }
+}
+
+/// True when `Doc.apply_variable_bindings` applies `target` to `n`.
+pub fn vb_fits_node(d: doc.Doc, n: doc.Node, target: u32) -> bool {
+    if n.deleted || n.kind is .Page { return false }
+    match target {
+        10u32 | 11u32 => !vb_in_flow(d, n),
+        12u32 | 13u32 | 18u32 | 39u32 => true,
+        14u32 | 15u32 | 16u32 | 17u32 => !(n.layout.mode is .Free) || vb_in_flow(d, n),
+        19u32 => !(n.kind is .Slice),
+        20u32 => vb_has_radius(n.kind),
+        21u32 | 22u32 | 23u32 | 24u32 => vb_has_corners(n.kind),
+        25u32 | 27u32 | 28u32 | 29u32 | 30u32 | 31u32 | 32u32 => !(n.layout.mode is .Free),
+        26u32 => n.layout.mode is .Wrap || n.layout.mode is .Grid,
+        33u32 => !n.strokes.is_empty() && !(n.kind is .Group | .Adjustment | .Slice) && !n.strokes[0u64].per_side,
+        34u32 | 35u32 | 36u32 | 37u32 | 38u32 | 40u32 | 41u32 => n.text is .Some(_),
+        _ => false,
+    }
+}
+
+pub fn vb_is_read_only(a: App) -> bool {
+    a.mode is .Dev || source_is_read_only(a) || a.waiting_for_room || a.missing_file
+}
+
+priv fn vb_node_locked(n: doc.Node, target: u32) -> bool {
+    if n.locked || n.locks.is_all() { return true }
+    if n.locks.has(doc.LOCK_POSITION) && (target == VB_X || target == VB_Y || target == VB_W || target == VB_H || target == VB_ROTATION) {
+        return true
+    }
+    false
+}
+
+priv fn vb_live_var_idx(d: doc.Doc, vid: geom.NodeId) -> Option<u64> {
+    if vid.is_none() { return .None }
+    for i in 0u64..d.variables.len() {
+        if d.variables[i].id == vid && !d.variables[i].deleted { return .Some(i) }
+    }
+    .None
+}
+
+priv fn vb_live_var(d: doc.Doc, vid: geom.NodeId) -> bool { vb_live_var_idx(d, vid).is_some() }
+
+priv fn vb_live_col(d: doc.Doc, cid: geom.NodeId) -> bool {
+    for i in 0u64..d.collections.len() {
+        if d.collections[i].id == cid && !d.collections[i].deleted { return true }
+    }
+    false
+}
+
+/// True when the file has at least one live variable of `kind` inside a live collection.
+pub fn vb_has_kind(d: doc.Doc, kind: doc.VarKind) -> bool {
+    if d.variables.is_empty() || d.collections.is_empty() { return false }
+    for i in 0u64..d.variables.len() {
+        let va = d.variables[i]
+        if !va.deleted && va.kind == kind && vb_live_col(d, va.collection_id) { return true }
+    }
+    false
+}
+
+/// Effective `(top, right, bottom, left)` padding variable ids in last-binding-wins order.
+priv fn vb_pad_vars(d: doc.Doc, bs: [doc.VarBinding]) -> (geom.NodeId, geom.NodeId, geom.NodeId, geom.NodeId) {
+    let vt = geom.NodeId.none()
+    let vr = geom.NodeId.none()
+    let vb = geom.NodeId.none()
+    let vl = geom.NodeId.none()
+    for i in 0u64..bs.len() {
+        let vid = bs[i].var_id
+        if !vb_live_var(d, vid) { continue }
+        match vb_norm_prop(bs[i].prop) {
+            "pad" => { vt = vid; vr = vid; vb = vid; vl = vid }
+            "pad_x" => { vl = vid; vr = vid }
+            "pad_y" => { vt = vid; vb = vid }
+            "pad_top" => { vt = vid }
+            "pad_right" => { vr = vid }
+            "pad_bottom" => { vb = vid }
+            "pad_left" => { vl = vid }
+            _ => {}
+        }
+    }
+    (vt, vr, vb, vl)
+}
+
+/// Effective `(tl, tr, br, bl)` corner-radius variable ids in last-binding-wins order.
+priv fn vb_radius_vars(d: doc.Doc, bs: [doc.VarBinding]) -> (geom.NodeId, geom.NodeId, geom.NodeId, geom.NodeId) {
+    let tl = geom.NodeId.none()
+    let tr = geom.NodeId.none()
+    let br = geom.NodeId.none()
+    let bl = geom.NodeId.none()
+    for i in 0u64..bs.len() {
+        let vid = bs[i].var_id
+        if !vb_live_var(d, vid) { continue }
+        match vb_norm_prop(bs[i].prop) {
+            "radius" => { tl = vid; tr = vid; br = vid; bl = vid }
+            "radius_tl" => { tl = vid }
+            "radius_tr" => { tr = vid }
+            "radius_br" => { br = vid }
+            "radius_bl" => { bl = vid }
+            _ => {}
+        }
+    }
+    (tl, tr, br, bl)
+}
+
+pub fn vb_pad_mixed_sides(d: doc.Doc, n: doc.Node) -> bool {
+    if n.bindings.is_empty() || d.variables.is_empty() { return false }
+    let (t, r, b, l) = vb_pad_vars(d, n.bindings.view_of())
+    l != r || t != b
+}
+
+pub fn vb_radius_mixed_sides(d: doc.Doc, n: doc.Node) -> bool {
+    if n.bindings.is_empty() || d.variables.is_empty() { return false }
+    let (tl, tr, br, bl) = vb_radius_vars(d, n.bindings.view_of())
+    tl != tr || tr != br || br != bl
+}
+
+priv fn vb_one(vid: geom.NodeId) -> VbBind {
+    if vid.is_some() { .One(vid) } else { .None }
+}
+
+/// Effective binding of `target` on a single node (respecting aliases and wider `pad`/`radius`).
+pub fn vb_node_binding(d: doc.Doc, n: doc.Node, target: u32) -> VbBind {
+    if n.bindings.is_empty() || d.variables.is_empty() { return .None }
+    if target >= VB_PAD_X && target <= VB_PAD_LEFT {
+        let (t, r, b, l) = vb_pad_vars(d, n.bindings.view_of())
+        return match target {
+            27u32 => if l == r { vb_one(l) } else { .Mixed },
+            28u32 => if t == b { vb_one(t) } else { .Mixed },
+            29u32 => vb_one(t),
+            30u32 => vb_one(r),
+            31u32 => vb_one(b),
+            _ => vb_one(l),
+        }
+    }
+    if target >= VB_RADIUS && target <= VB_RADIUS_BL {
+        let (tl, tr, br, bl) = vb_radius_vars(d, n.bindings.view_of())
+        return match target {
+            20u32 => if tl == tr && tr == br && br == bl { vb_one(tl) } else { .Mixed },
+            21u32 => vb_one(tl),
+            22u32 => vb_one(tr),
+            23u32 => vb_one(br),
+            _ => vb_one(bl),
+        }
+    }
+    let want = vb_prop(target)
+    if want.is_empty() { return .None }
+    let found = geom.NodeId.none()
+    for i in 0u64..n.bindings.len() {
+        let vid = n.bindings[i].var_id
+        if vb_norm_prop(n.bindings[i].prop) == want && vb_live_var(d, vid) {
+            found = vid
+        }
+    }
+    vb_one(found)
+}
+
+priv fn vb_text_pct_flags(n: doc.Node) -> (bool, bool) {
+    match n.text {
+        .Some(td) => (td.style.line_height_pct && !td.style.line_height_auto, td.style.letter_spacing_pct),
+        .None => (false, false),
+    }
+}
+
+priv fn vb_fmt_num(num: f64, target: u32, lh_pct: bool, ls_pct: bool) -> str {
+    if target == VB_OPACITY { return "${geom.fmt_num(geom.clamp_f64(num, 0.0, 1.0) * 100.0, 1u32)}%" }
+    if target == VB_ROTATION { return "${geom.fmt_num(num, 2u32)}°" }
+    if target == VB_LINE_HEIGHT {
+        if num <= 0.0 { return "Auto" }
+        if lh_pct { return "${geom.fmt_num(num, 2u32)}%" }
+    }
+    if target == VB_LETTER_SPACING && ls_pct { return "${geom.fmt_num(num, 2u32)}%" }
+    geom.fmt_num(num, 2u32)
+}
+
+/// Formats a variable's resolved value in `ctx`'s effective mode for `target`.
+pub fn vb_format_value(d: doc.Doc, vid: geom.NodeId, ctx: geom.NodeId, target: u32) -> str {
+    let kind = vb_kind(target)
+    if kind is .Number {
+        if d.resolve_var_num(vid, ctx) is .Some(num) {
+            let (lh_pct, ls_pct) = match d.idx_of(ctx) {
+                .Some(ci) => vb_text_pct_flags(d.nodes[ci]),
+                .None => (false, false),
+            }
+            return vb_fmt_num(num, target, lh_pct, ls_pct)
+        }
+    }
+    match d.resolve_var_raw(vid, ctx) {
+        .Some(raw) => raw,
+        .None => "–",
+    }
+}
+
+/// Formats the layer's actual current value for `target` (used on bound chips so a stale
+/// or layout-clamped binding never claims the variable's value).
+priv fn vb_actual_value(n: doc.Node, target: u32) -> str {
+    match target {
+        14u32 => if n.layout.has_min_w { geom.fmt_num(n.layout.min_w, 2u32) } else { "" },
+        15u32 => if n.layout.has_max_w { geom.fmt_num(n.layout.max_w, 2u32) } else { "" },
+        16u32 => if n.layout.has_min_h { geom.fmt_num(n.layout.min_h, 2u32) } else { "" },
+        17u32 => if n.layout.has_max_h { geom.fmt_num(n.layout.max_h, 2u32) } else { "" },
+        20u32 => if n.radii.is_uniform() { geom.fmt_num(n.radii.tl, 2u32) } else { "Mixed" },
+        21u32 => geom.fmt_num(n.radii.tl, 2u32),
+        22u32 => geom.fmt_num(n.radii.tr, 2u32),
+        23u32 => geom.fmt_num(n.radii.br, 2u32),
+        24u32 => geom.fmt_num(n.radii.bl, 2u32),
+        25u32 => if n.layout.gap_auto { "Auto" } else { geom.fmt_num(n.layout.gap, 2u32) },
+        27u32 => if geom.approx_eq(n.layout.pad.left, n.layout.pad.right, 1.0e-4) { geom.fmt_num(n.layout.pad.left, 2u32) } else { "Mixed" },
+        28u32 => if geom.approx_eq(n.layout.pad.top, n.layout.pad.bottom, 1.0e-4) { geom.fmt_num(n.layout.pad.top, 2u32) } else { "Mixed" },
+        29u32 => geom.fmt_num(n.layout.pad.top, 2u32),
+        30u32 => geom.fmt_num(n.layout.pad.right, 2u32),
+        31u32 => geom.fmt_num(n.layout.pad.bottom, 2u32),
+        32u32 => geom.fmt_num(n.layout.pad.left, 2u32),
+        39u32 => if n.visible { "true" } else { "false" },
+        40u32 => match n.text { .Some(t) => t.content.clone(), .None => "" },
+        41u32 => match n.text { .Some(t) => t.style.font_family.clone(), .None => "" },
+        _ => match vb_scalar_val(n, target) {
+            .Some(v) => {
+                let (lh_pct, ls_pct) = vb_text_pct_flags(n)
+                vb_fmt_num(v, target, lh_pct, ls_pct)
+            }
+            .None => "",
+        },
+    }
+}
+
+pub fn vb_is_open(a: App, target: u32) -> bool {
+    match a.popover {
+        .VarBind { target: t, .. } => t == target,
+        _ => false,
+    }
+}
+
+pub fn vb_can_edit_target(a: App, target: u32) -> bool {
+    if target < VB_X || vb_is_read_only(a) || a.selection.is_empty() { return false }
+    for i in 0u64..a.selection.len() {
+        if a.d.idx_of(a.selection[i]) is .Some(ni) {
+            let n = a.d.nodes[ni]
+            if vb_fits_node(a.d, n, target) && !vb_node_locked(n, target) { return true }
+        }
+    }
+    false
+}
+
+priv fn vb_ctx_node(a: App, target: u32) -> geom.NodeId {
+    if target >= VB_X {
+        for i in 0u64..a.selection.len() {
+            if a.d.idx_of(a.selection[i]) is .Some(ni) && vb_fits_node(a.d, a.d.nodes[ni], target) {
+                return a.selection[i]
+            }
+        }
+    }
+    if a.selection.is_empty() { a.page_id } else { a.selection[0u64] }
+}
+
+/// Computes the binding display state for `target` across the current selection.
+pub fn vb_field_state(a: App, target: u32) -> VbField {
+    if target < VB_X || a.selection.is_empty() || a.d.variables.is_empty() {
+        return VbField { target }
+    }
+    let ro = vb_is_read_only(a)
+    let any_fit = false
+    let any_edit = false
+    let acc = VbBind.None
+    let val_mixed = false
+    let first_val = ""
+    let lim = std.num.min(a.selection.len(), 64u64)
+    for i in 0u64..lim {
+        let id = a.selection[i]
+        let .Some(ni) = a.d.idx_of(id) else { continue }
+        let n = a.d.nodes[ni]
+        if !vb_fits_node(a.d, n, target) { continue }
+        if !ro && !vb_node_locked(n, target) { any_edit = true }
+        let nb = vb_node_binding(a.d, n, target)
+        if !any_fit {
+            any_fit = true
+            acc = nb
+            if nb is .One(_) { first_val = vb_actual_value(n, target) }
+        } else if acc != nb {
+            acc = .Mixed
+        } else if !val_mixed && acc is .One(_) {
+            if vb_actual_value(n, target) != first_val { val_mixed = true }
+        }
+    }
+    if !any_fit { return VbField { target } }
+    let has_kind = vb_has_kind(a.d, vb_kind(target))
+    let open = vb_is_open(a, target)
+    match acc {
+        .One(vid) => {
+            let nm = match vb_live_var_idx(a.d, vid) {
+                .Some(vi) => a.d.variables[vi].name.clone(),
+                .None => "",
+            }
+            if nm.is_empty() {
+                return VbField { target, can_offer: has_kind && any_edit, can_edit: any_edit, open }
+            }
+            let val = if val_mixed { "Mixed" } else { first_val }
+            let tip = if val.is_empty() { nm.clone() } else { "$nm · $val" }
+            VbField { target, can_offer: has_kind && any_edit, can_edit: any_edit, open, var_id: vid, name: nm, value: val, tip }
+        }
+        .Mixed => VbField {
+            target, can_offer: has_kind && any_edit, can_edit: any_edit, open,
+            mixed: true, name: "Mixed", tip: "Mixed variables",
+        },
+        .None => VbField { target, can_offer: has_kind && any_edit, can_edit: any_edit, open },
+    }
+}
+
+pub fn vb_num_state(a: App, f: NumField) -> VbField {
+    let t = vb_target_for_num(f)
+    if t == VB_NONE { return VbField {} }
+    vb_field_state(a, t)
+}
+
+priv fn vb_paint_current(a: App, target: u32, idx: u32) -> VbBind {
+    let ix = idx.to_u64()
+    let seen = false
+    let acc = VbBind.None
+    for i in 0u64..std.num.min(a.selection.len(), 64u64) {
+        let .Some(ni) = a.d.idx_of(a.selection[i]) else { continue }
+        let n = a.d.nodes[ni]
+        if n.deleted { continue }
+        let vid = if target == VB_FILL && ix < n.fills.len() { n.fills[ix].var_id }
+            else if target == VB_STROKE && ix < n.strokes.len() { n.strokes[ix].paint.var_id }
+            else { geom.NodeId.none() }
+        let nb = if vb_live_var(a.d, vid) { VbBind.One(vid) } else { VbBind.None }
+        if !seen { seen = true; acc = nb }
+        else if acc != nb { acc = .Mixed }
+    }
+    acc
+}
+
+/// Builds the shared `VarBind` popover view model.
+pub fn vb_picker_vm(a: App, target: u32, idx: u32) -> VbPickerVm {
+    let kind = vb_kind(target)
+    let is_color = kind is .Color
+    let q = ascii_lower(a.var_bind_search.trim())
+    let ctx = vb_ctx_node(a, target)
+    let (cur_id, can_detach): (geom.NodeId, bool) = if target >= VB_X {
+        let st = vb_field_state(a, target)
+        (st.var_id, st.is_bound() && st.can_edit)
+    } else {
+        let pb = vb_paint_current(a, target, idx)
+        let cid = match pb { .One(v) => v, _ => geom.NodeId.none() }
+        (cid, !(pb is .None) && !vb_is_read_only(a))
+    }
+    let any_of_kind = false
+    let rows: Vec<VbRow> = []
+    for c in 0u64..a.d.collections.len() {
+        let col = a.d.collections[c]
+        if col.deleted { continue }
+        let col_hit = !q.is_empty() && ascii_lower(col.name).contains(q)
+        let titled = false
+        for i in 0u64..a.d.variables.len() {
+            let va = a.d.variables[i]
+            if va.deleted || va.collection_id != col.id || va.kind != kind { continue }
+            any_of_kind = true
+            if !q.is_empty() && !col_hit && !ascii_lower(va.name).contains(q) { continue }
+            let group = if titled { "" } else { titled = true; col.name.clone() }
+            let value = vb_format_value(a.d, va.id, ctx, target)
+            let color: Option<geom.Color> = if is_color { a.d.resolve_var_color(va.id, ctx) } else { .None }
+            let swatch_css = match color { .Some(k) => k.to_css(), .None => "transparent" }
+            rows.push(VbRow {
+                var_id: va.id,
+                name: va.name.clone(),
+                value,
+                swatch_css,
+                color,
+                icon: va.kind.icon(),
+                group,
+                current: cur_id.is_some() && va.id == cur_id,
+            })
+        }
+    }
+    let hot = if rows.is_empty() { 0u32 } else { std.num.min(a.var_bind_hot, (rows.len() - 1u64).to_u32()) }
+    VbPickerVm { title: vb_title(target), kind, any_of_kind, can_detach, hot, rows: move rows }
+}
+
+priv fn vb_default_pop_y(target: u32) -> f64 {
+    if target == VB_X || target == VB_Y || target == VB_ROTATION { 140.0 }
+    else if target <= VB_MAX_H || (target >= VB_GAP && target <= VB_PAD_LEFT) { 260.0 }
+    else { 380.0 }
+}
+
+/// Initializes search, highlight, fallback anchor, and focus when `VarBind` opens.
+pub fn vb_on_open(mut a: App, target: u32, idx: u32, had_pt: bool, mut cmds: web.Cmds<Msg>) {
+    a.var_bind_search = ""
+    a.var_bind_hot = 0u32
+    let vm = vb_picker_vm(a, target, idx)
+    for i in 0u64..vm.rows.len() {
+        if vm.rows[i].current { a.var_bind_hot = i.to_u32(); break }
+    }
+    if !had_pt {
+        a.popover_x = geom.max_f64(1.0, a.cam.win_w - a.right_w)
+        a.popover_y = vb_default_pop_y(target)
+    }
+    cmds.focus_sel("[data-field='var-bind-search'] input")
+}
+
+/// Opens the variable picker when `=` is typed in a bindable numeric field.
+pub fn vb_open_for_num(mut a: App, f: NumField, mut cmds: web.Cmds<Msg>) -> bool {
+    let target = vb_target_for_num(f)
+    if target == VB_NONE { return false }
+    if !vb_has_kind(a.d, vb_kind(target)) || !vb_can_edit_target(a, target) { return false }
+    a.num_dirty_field = .None
+    a.menu = .None
+    a.popover = .VarBind { target, idx: 0u32 }
+    cmds.prevent_default()
+    vb_on_open(mut a, target, 0u32, false, mut cmds)
+    a.overlay_dirty = true
+    true
+}
+
+// ── Binding writes & overlapping pad/radius splitting ────────────────────────
+
+priv fn vb_is_pad_prop(p: str) -> bool {
+    p == "pad" || p == "pad_x" || p == "pad_y" || p == "pad_top" || p == "pad_right" || p == "pad_bottom" || p == "pad_left"
+}
+
+priv fn vb_is_radius_prop(p: str) -> bool {
+    p == "radius" || p == "radius_tl" || p == "radius_tr" || p == "radius_br" || p == "radius_bl"
+}
+
+priv fn vb_has_canon(bs: [doc.VarBinding], want: str) -> bool {
+    for i in 0u64..bs.len() {
+        if vb_norm_prop(bs[i].prop) == want { return true }
+    }
+    false
+}
+
+priv fn vb_push_if(mut bs: Vec<doc.VarBinding>, key: str, vid: geom.NodeId) {
+    if vid.is_some() { agent.rpc_set_binding_entry(mut bs, key, vid) }
+}
+
+priv fn vb_write_pad(d: doc.Doc, mut bs: Vec<doc.VarBinding>, target: u32, vid: geom.NodeId) {
+    let (t, r, b, l) = vb_pad_vars(d, bs.view_of())
+    let has_all = vb_has_canon(bs.view_of(), "pad")
+    match target {
+        27u32 => {
+            if has_all {
+                bs.retain({ e => !vb_is_pad_prop(vb_norm_prop(e.prop)) })
+                if t == b { vb_push_if(mut bs, "pad_y", t) }
+                else { vb_push_if(mut bs, "pad_top", t); vb_push_if(mut bs, "pad_bottom", b) }
+            } else {
+                bs.retain({ e => let p = vb_norm_prop(e.prop); p != "pad_x" && p != "pad_left" && p != "pad_right" })
+            }
+            vb_push_if(mut bs, "pad_x", vid)
+        }
+        28u32 => {
+            if has_all {
+                bs.retain({ e => !vb_is_pad_prop(vb_norm_prop(e.prop)) })
+                if l == r { vb_push_if(mut bs, "pad_x", l) }
+                else { vb_push_if(mut bs, "pad_left", l); vb_push_if(mut bs, "pad_right", r) }
+            } else {
+                bs.retain({ e => let p = vb_norm_prop(e.prop); p != "pad_y" && p != "pad_top" && p != "pad_bottom" })
+            }
+            vb_push_if(mut bs, "pad_y", vid)
+        }
+        _ => {
+            if target == VB_PAD_TOP { t = vid }
+            else if target == VB_PAD_RIGHT { r = vid }
+            else if target == VB_PAD_BOTTOM { b = vid }
+            else { l = vid }
+            let horiz = target == VB_PAD_LEFT || target == VB_PAD_RIGHT
+            if has_all {
+                bs.retain({ e => !vb_is_pad_prop(vb_norm_prop(e.prop)) })
+                vb_push_if(mut bs, "pad_top", t)
+                vb_push_if(mut bs, "pad_right", r)
+                vb_push_if(mut bs, "pad_bottom", b)
+                vb_push_if(mut bs, "pad_left", l)
+            } else if horiz && vb_has_canon(bs.view_of(), "pad_x") {
+                bs.retain({ e => let p = vb_norm_prop(e.prop); p != "pad_x" && p != "pad_left" && p != "pad_right" })
+                vb_push_if(mut bs, "pad_left", l)
+                vb_push_if(mut bs, "pad_right", r)
+            } else if !horiz && vb_has_canon(bs.view_of(), "pad_y") {
+                bs.retain({ e => let p = vb_norm_prop(e.prop); p != "pad_y" && p != "pad_top" && p != "pad_bottom" })
+                vb_push_if(mut bs, "pad_top", t)
+                vb_push_if(mut bs, "pad_bottom", b)
+            } else {
+                let key = vb_prop(target)
+                bs.retain({ e => vb_norm_prop(e.prop) != key })
+                vb_push_if(mut bs, key, vid)
+            }
+        }
+    }
+}
+
+priv fn vb_write_radius(d: doc.Doc, mut bs: Vec<doc.VarBinding>, target: u32, vid: geom.NodeId) {
+    if target == VB_RADIUS {
+        bs.retain({ e => !vb_is_radius_prop(vb_norm_prop(e.prop)) })
+        vb_push_if(mut bs, "radius", vid)
+        return
+    }
+    let (tl, tr, br, bl) = vb_radius_vars(d, bs.view_of())
+    if target == VB_RADIUS_TL { tl = vid }
+    else if target == VB_RADIUS_TR { tr = vid }
+    else if target == VB_RADIUS_BR { br = vid }
+    else { bl = vid }
+    if vb_has_canon(bs.view_of(), "radius") {
+        bs.retain({ e => !vb_is_radius_prop(vb_norm_prop(e.prop)) })
+        vb_push_if(mut bs, "radius_tl", tl)
+        vb_push_if(mut bs, "radius_tr", tr)
+        vb_push_if(mut bs, "radius_br", br)
+        vb_push_if(mut bs, "radius_bl", bl)
+    } else {
+        let key = vb_prop(target)
+        bs.retain({ e => vb_norm_prop(e.prop) != key })
+        vb_push_if(mut bs, key, vid)
+    }
+}
+
+/// Collapses per-side padding bindings to match `pad.right = pad.left; pad.bottom = pad.top`.
+pub fn vb_collapse_pad(mut d: doc.Doc, ni: u64) -> bool {
+    if !vb_pad_mixed_sides(d, d.nodes[ni]) { return false }
+    let (t, _, _, l) = vb_pad_vars(d, d.nodes[ni].bindings.view_of())
+    let bs = d.nodes[ni].bindings.clone()
+    bs.retain({ e => !vb_is_pad_prop(vb_norm_prop(e.prop)) })
+    vb_push_if(mut bs, "pad_x", l)
+    vb_push_if(mut bs, "pad_y", t)
+    d.nodes[ni].bindings = move bs
+    d.nodes[ni].rev += 1u64
+    up_record_instance_override(mut d, d.nodes[ni].id, "bindings", "1")
+    true
+}
+
+priv fn vb_set_on_node(mut d: doc.Doc, mut n: doc.Node, target: u32, vid: geom.NodeId) -> bool {
+    let key = vb_prop(target)
+    if key.is_empty() { return false }
+    let before_bs = n.bindings.clone()
+    if target >= VB_PAD_X && target <= VB_PAD_LEFT {
+        vb_write_pad(d, mut n.bindings, target, vid)
+    } else if target >= VB_RADIUS && target <= VB_RADIUS_BL {
+        vb_write_radius(d, mut n.bindings, target, vid)
+    } else {
+        n.bindings.retain({ e => vb_norm_prop(e.prop) != key })
+        if vid.is_some() {
+            let _ = agent.rpc_bind_simple_prop_on_node(mut d, mut n, n.id, key, vid, 0u64)
+        }
+    }
+    n.bindings != before_bs
+}
+
+priv fn vb_snapshot_with_instances(d: doc.Doc, ids: [geom.NodeId]) -> Vec<doc.Node> {
+    let snap: Vec<geom.NodeId> = []
+    for i in 0u64..ids.len() {
+        let id = ids[i]
+        if !snap.contains(id) { snap.push(id) }
+        let .Some(ni) = d.idx_of(id) else { continue }
+        if d.nodes[ni].source_node_id.is_none() { continue }
+        let cur = d.nodes[ni].parent
+        let steps = 0u32
+        while cur.is_some() && steps < 128u32 {
+            let .Some(pi) = d.idx_of(cur) else { break }
+            if d.nodes[pi].kind is .Instance {
+                if !snap.contains(cur) { snap.push(cur) }
+                break
+            }
+            if d.nodes[pi].kind is .Page { break }
+            cur = d.nodes[pi].parent
+            steps += 1u32
+        }
+    }
+    snapshot_nodes(d, snap.view_of())
+}
+
+/// Queues font loads and text remeasurement for text nodes whose metrics were cleared by bindings.
+pub fn vb_queue_bound_text_refresh(d: doc.Doc, mut reqs: Vec<SideReq>) {
+    if d.variables.is_empty() { return }
+    for i in 0u64..d.nodes.len() {
+        let n = d.nodes[i]
+        if n.deleted || n.bindings.is_empty() { continue }
+        let .Some(td) = n.text else { continue }
+        if td.measured_w != 0.0 || td.measured_h != 0.0 { continue }
+        let need_font = false
+        let need_meas = false
+        for bi in 0u64..n.bindings.len() {
+            match vb_norm_prop(n.bindings[bi].prop) {
+                "font_family" | "font_weight" => { need_font = true; need_meas = true }
+                "text" | "font_size" | "line_height" | "letter_spacing" | "para_spacing" => { need_meas = true }
+                _ => {}
+            }
+        }
+        if need_font {
+            reqs.push(.LoadFont { family: td.style.font_family.clone(), weight: td.style.font_weight, italic: td.style.italic, preview: false })
+        }
+        if need_meas { reqs.push(.RemeasureText(n.id)) }
+    }
+}
+
+/// Binds `var_id` to `target` (from `PopoverKind.VarBind`) across all fitting, unlocked selected layers.
+pub fn vb_bind(mut a: App, target: u32, idx: u32, var_id: geom.NodeId, mut reqs: Vec<SideReq>) -> bool {
+    let was_open = a.popover is .VarBind { .. }
+    if was_open { a.popover = .None }
+    if vb_is_read_only(a) || a.selection.is_empty() { return was_open }
+    let .Some(vi) = vb_live_var_idx(a.d, var_id) else { return was_open }
+    if a.d.variables[vi].kind != vb_kind(target) { return was_open }
+
+    if target <= 2u32 {
+        let ix = idx.to_u64()
+        let before = vb_snapshot_with_instances(a.d, a.selection.view_of())
+        let changed = false
+        for i in 0u64..a.selection.len() {
+            let id = a.selection[i]
+            let .Some(ni) = a.d.idx_of(id) else { continue }
+            if a.d.nodes[ni].deleted || vb_node_locked(a.d.nodes[ni], target) { continue }
+            if target == VB_FILL && ix < a.d.nodes[ni].fills.len() {
+                a.d.nodes[ni].fills[ix].var_id = var_id
+                if a.d.resolve_var_color(var_id, id) is .Some(c) { a.d.nodes[ni].fills[ix].color = c }
+                a.d.nodes[ni].rev += 1u64
+                up_record_instance_override(mut a.d, id, "fills", "1")
+                changed = true
+            } else if target == VB_STROKE && ix < a.d.nodes[ni].strokes.len() {
+                a.d.nodes[ni].strokes[ix].paint.var_id = var_id
+                if a.d.resolve_var_color(var_id, id) is .Some(c) { a.d.nodes[ni].strokes[ix].paint.color = c }
+                a.d.nodes[ni].rev += 1u64
+                up_record_instance_override(mut a.d, id, "strokes", "1")
+                changed = true
+            }
+        }
+        if !changed { return was_open }
+        let _ = a.d.apply_variable_bindings()
+        a.d.bump_layout()
+        record_doc_undo(mut a, "Bind variable", before)
+        up_after_doc_edit(mut a, true, mut reqs)
+        return true
+    }
+
+    let ids = a.selection.clone()
+    let before = vb_snapshot_with_instances(a.d, ids.view_of())
+    let changed = false
+    let ov_field = vb_override_field(target)
+    for i in 0u64..ids.len() {
+        let id = ids[i]
+        let .Some(ni) = a.d.idx_of(id) else { continue }
+        if !vb_fits_node(a.d, a.d.nodes[ni], target) || vb_node_locked(a.d.nodes[ni], target) { continue }
+        let ow = a.d.nodes[ni].w
+        let oh = a.d.nodes[ni].h
+        let bn = a.d.nodes[ni].clone()
+        let node_ch = false
+        let sz_ch = false
+        if target == VB_W || target == VB_H {
+            let is_w = target == VB_W
+            if is_w && !(bn.layout.sizing_w is .Fixed) { bn.layout.sizing_w = .Fixed; sz_ch = true; node_ch = true }
+            if !is_w && !(bn.layout.sizing_h is .Fixed) { bn.layout.sizing_h = .Fixed; sz_ch = true; node_ch = true }
+            if bn.kind is .Text {
+                let prev_ar = match bn.text { .Some(td) => td.auto_resize, .None => doc.TextAutoResize.Fixed }
+                te_apply_text_resize_mode(mut bn, is_w, !is_w)
+                let next_ar = match bn.text { .Some(td) => td.auto_resize, .None => doc.TextAutoResize.Fixed }
+                if next_ar != prev_ar { node_ch = true }
+            }
+        } else if target == VB_GAP && (bn.layout.gap_auto || bn.layout.align_main is .SpaceBetween) {
+            bn.layout.gap_auto = false
+            if bn.layout.align_main is .SpaceBetween { bn.layout.align_main = .Start }
+            node_ch = true
+        } else if target == VB_LINE_HEIGHT && bn.text is .Some(td) && td.style.line_height_auto && td.style.line_height_pct {
+            let nt = td.clone()
+            nt.style.line_height_pct = false
+            bn.text = .Some(move nt)
+            node_ch = true
+        }
+        let same_bind = vb_node_binding(a.d, bn, target) == .One(var_id)
+        if !same_bind {
+            if vb_set_on_node(mut a.d, mut bn, target, var_id) { node_ch = true }
+        }
+        a.d.nodes[ni] = move bn
+        let applied = a.d.apply_variable_bindings_range(ni, ni + 1u64)
+        if applied { node_ch = true }
+        if !node_ch { continue }
+        changed = true
+        let nw = a.d.nodes[ni].w
+        let nh = a.d.nodes[ni].h
+        if (target == VB_W || target == VB_H) && (!geom.approx_eq(ow, nw, 1.0e-6) || !geom.approx_eq(oh, nh, 1.0e-6)) {
+            if a.d.nodes[ni].kind.is_frame_like() {
+                layout.apply_constraints_on_resize(mut a.d, id, ow, oh, nw, nh)
+            } else if a.d.nodes[ni].kind is .Vector | .Boolean {
+                layout.scale_vector_for_resize(mut a.d, id, ow, oh, nw, nh)
+            }
+            a.d.recompute_subtree_transforms(id)
+        }
+        if target == VB_X || target == VB_Y || target == VB_ROTATION {
+            a.d.recompute_subtree_transforms(id)
+        }
+        if !applied { a.d.nodes[ni].rev += 1u64 }
+        up_record_instance_override(mut a.d, id, "bindings", "1")
+        up_record_instance_override(mut a.d, id, ov_field, "1")
+        if sz_ch {
+            up_record_instance_override(mut a.d, id, if target == VB_W { "sizing_w" } else { "sizing_h" }, "fixed")
+        }
+        if target == VB_TEXT && a.editing_text == id { reqs.push(.CloseTextEdit) }
+        if (vb_is_text_target(target) || target == VB_W || target == VB_H) && a.d.nodes[ni].text is .Some(td) {
+            if target == VB_FONT_FAMILY || target == VB_FONT_WEIGHT {
+                reqs.push(.LoadFont { family: td.style.font_family.clone(), weight: td.style.font_weight, italic: td.style.italic, preview: false })
+            }
+            reqs.push(.RemeasureText(id))
+        }
+    }
+    if !changed { return was_open }
+    if target == VB_FONT_FAMILY { a.refresh_missing_fonts() }
+    let relayout = target != VB_OPACITY && !(target >= VB_RADIUS && target <= VB_RADIUS_BL)
+    a.d.bump_layout()
+    record_doc_undo(mut a, "Bind variable", before)
+    up_after_doc_edit(mut a, relayout, mut reqs)
+    true
+}
+
+/// Detaches `target` across all fitting, unlocked selected layers, keeping their current values.
+pub fn vb_detach(mut a: App, target: u32, idx: u32, mut reqs: Vec<SideReq>) -> bool {
+    let was_open = a.popover is .VarBind { .. }
+    if was_open { a.popover = .None }
+    if vb_is_read_only(a) || a.selection.is_empty() { return was_open }
+
+    if target <= 2u32 {
+        let ix = idx.to_u64()
+        let before = vb_snapshot_with_instances(a.d, a.selection.view_of())
+        let changed = false
+        for i in 0u64..a.selection.len() {
+            let id = a.selection[i]
+            let .Some(ni) = a.d.idx_of(id) else { continue }
+            if a.d.nodes[ni].deleted || vb_node_locked(a.d.nodes[ni], target) { continue }
+            if target == VB_FILL && ix < a.d.nodes[ni].fills.len() && a.d.nodes[ni].fills[ix].var_id.is_some() {
+                a.d.nodes[ni].fills[ix].var_id = geom.NodeId.none()
+                if ix == 0u64 {
+                    a.d.nodes[ni].bindings.retain({ b => let p = vb_norm_prop(b.prop); p != "fill" && p != "color" })
+                }
+                a.d.nodes[ni].rev += 1u64
+                up_record_instance_override(mut a.d, id, "fills", "1")
+                changed = true
+            } else if target == VB_STROKE && ix < a.d.nodes[ni].strokes.len() && a.d.nodes[ni].strokes[ix].paint.var_id.is_some() {
+                a.d.nodes[ni].strokes[ix].paint.var_id = geom.NodeId.none()
+                if ix == 0u64 {
+                    a.d.nodes[ni].bindings.retain({ b => vb_norm_prop(b.prop) != "stroke" })
+                }
+                a.d.nodes[ni].rev += 1u64
+                up_record_instance_override(mut a.d, id, "strokes", "1")
+                changed = true
+            }
+        }
+        if !changed { return was_open }
+        record_doc_undo(mut a, "Detach variable", before)
+        up_after_doc_edit(mut a, false, mut reqs)
+        return true
+    }
+
+    let ids = a.selection.clone()
+    let before = vb_snapshot_with_instances(a.d, ids.view_of())
+    let changed = false
+    let ov_field = vb_override_field(target)
+    for i in 0u64..ids.len() {
+        let id = ids[i]
+        let .Some(ni) = a.d.idx_of(id) else { continue }
+        if !vb_fits_node(a.d, a.d.nodes[ni], target) || vb_node_locked(a.d.nodes[ni], target) { continue }
+        let bn = a.d.nodes[ni].clone()
+        if vb_set_on_node(mut a.d, mut bn, target, geom.NodeId.none()) {
+            bn.rev += 1u64
+            a.d.nodes[ni] = move bn
+            up_record_instance_override(mut a.d, id, "bindings", "1")
+            up_record_instance_override(mut a.d, id, ov_field, "1")
+            changed = true
+        }
+    }
+    if !changed { return was_open }
+    record_doc_undo(mut a, "Detach variable", before)
+    up_after_doc_edit(mut a, false, mut reqs)
+    true
+}
+
+/// Handles ArrowUp/ArrowDown/Enter/Escape in the `VarBind` popover search field.
+pub fn vb_handle_key(mut a: App, ev: web.Event, mut cmds: web.Cmds<Msg>, mut reqs: Vec<SideReq>) -> bool {
+    let .VarBind { target, idx } = a.popover else { return false }
+    let ke = web.KeyEvent.parse(ev.value)
+    if ke.key == "Escape" {
+        cmds.prevent_default()
+        cmds.stop_propagation()
+        a.popover = .None
+        let sel = vb_opener_sel(target)
+        if !sel.is_empty() { cmds.focus_sel(sel) }
+        a.overlay_dirty = true
+        return true
+    }
+    let vm = vb_picker_vm(a, target, idx)
+    let cnt = vm.rows.len()
+    if ke.key == "ArrowDown" || ke.key == "ArrowUp" {
+        cmds.prevent_default()
+        if cnt == 0u64 { return false }
+        let cur = vm.hot.to_u64()
+        let to = if ke.key == "ArrowDown" {
+            if cur + 1u64 < cnt { cur + 1u64 } else { cnt - 1u64 }
+        } else {
+            if cur > 0u64 { cur - 1u64 } else { 0u64 }
+        }
+        a.var_bind_hot = to.to_u32()
+        cmds.scroll_to_sel("#bd-vb-$to", false)
+        return true
+    }
+    if ke.key == "Enter" {
+        cmds.prevent_default()
+        if cnt == 0u64 { return false }
+        let vid = vm.rows[vm.hot.to_u64()].var_id
+        let ok = vb_bind(mut a, target, idx, vid, mut reqs)
+        let sel = vb_opener_sel(target)
+        if !sel.is_empty() { cmds.focus_sel(sel) }
+        return ok
+    }
+    false
+}
+
+/// Handles Backspace/Delete on a focused bound variable chip without deleting the selected layer.
+pub fn vb_handle_chip_key(mut a: App, target: u32, ev: web.Event, mut cmds: web.Cmds<Msg>, mut reqs: Vec<SideReq>) -> bool {
+    let ke = web.KeyEvent.parse(ev.value)
+    if ke.key != "Backspace" && ke.key != "Delete" { return false }
+    cmds.prevent_default()
+    cmds.stop_propagation()
+    let ok = vb_detach(mut a, target, 0u32, mut reqs)
+    if ok {
+        let sel = vb_opener_sel(target)
+        if !sel.is_empty() { cmds.focus_sel(sel) }
+    }
+    ok
+}
+
+// ── Coherent direct edits (auto-detach bindings moved off their value) ───────
+
+priv fn vb_num_drifted(d: doc.Doc, id: geom.NodeId, vid: geom.NodeId, v0: f64, v1: f64, target: u32, mode: doc.LayoutMode) -> bool {
+    if vid.is_none() || geom.approx_eq(v0, v1, 1.0e-4) { return false }
+    let .Some(num) = d.resolve_var_num(vid, id) else { return false }
+    let want = match target {
+        10u32 | 11u32 | 18u32 | 36u32 => num,
+        25u32 => mode.clamp_gap(num),
+        19u32 => geom.clamp_f32(num.to_f32(), 0.0f32, 1.0f32).to_f64(),
+        34u32 => geom.clamp_f64(num, 1.0, 2000.0),
+        38u32 => geom.clamp_f64(std.f64.round(num), 100.0, 900.0),
+        _ => geom.max_f64(0.0, num),
+    }
+    !geom.approx_eq(v1, want, 1.0e-4)
+}
+
+priv fn vb_scalar_val(n: doc.Node, target: u32) -> Option<f64> {
+    match target {
+        10u32 => .Some(n.x),
+        11u32 => .Some(n.y),
+        12u32 => .Some(n.w),
+        13u32 => .Some(n.h),
+        14u32 => .Some(if n.layout.has_min_w { n.layout.min_w } else { -1.0 }),
+        15u32 => .Some(if n.layout.has_max_w { n.layout.max_w } else { -1.0 }),
+        16u32 => .Some(if n.layout.has_min_h { n.layout.min_h } else { -1.0 }),
+        17u32 => .Some(if n.layout.has_max_h { n.layout.max_h } else { -1.0 }),
+        18u32 => .Some(n.rotation),
+        19u32 => .Some(n.opacity.to_f64()),
+        25u32 => .Some(n.layout.gap),
+        26u32 => .Some(n.layout.cross_gap),
+        33u32 => if !n.strokes.is_empty() && !n.strokes[0u64].per_side { .Some(n.strokes[0u64].weight) } else { .None },
+        34u32 => match n.text { .Some(t) => .Some(t.style.font_size), .None => .None },
+        35u32 => match n.text { .Some(t) => .Some(if t.style.line_height_auto { 0.0 } else { t.style.line_height }), .None => .None },
+        36u32 => match n.text { .Some(t) => .Some(t.style.letter_spacing), .None => .None },
+        37u32 => match n.text { .Some(t) => .Some(t.style.para_spacing), .None => .None },
+        38u32 => match n.text { .Some(t) => .Some(t.style.font_weight.to_f64()), .None => .None },
+        _ => .None,
+    }
+}
+
+/// Detaches any variable binding whose property a direct UI edit moved away from its
+/// resolved variable value (or switched to Hug/Fill/Auto), so later binding refreshes
+/// do not snap the edit back. Runs inside the same undo step as the edit.
+pub fn vb_detach_drifted(mut d: doc.Doc, before: [doc.Node]) {
+    if d.variables.is_empty() || before.is_empty() { return }
+    let scalars: [u32; 18] = [
+        VB_X, VB_Y, VB_W, VB_H, VB_MIN_W, VB_MAX_W, VB_MIN_H, VB_MAX_H,
+        VB_ROTATION, VB_OPACITY, VB_GAP, VB_ROW_GAP, VB_STROKE_WEIGHT,
+        VB_FONT_SIZE, VB_LINE_HEIGHT, VB_LETTER_SPACING, VB_PARA_SPACING, VB_FONT_WEIGHT,
+    ]
+    for i in 0u64..before.len() {
+        let bn = before[i]
+        if bn.bindings.is_empty() { continue }
+        let .Some(ni) = d.idx_of(bn.id) else { continue }
+        let now = d.nodes[ni].clone()
+        if now.deleted || now.bindings.is_empty() || now.bindings != bn.bindings { continue }
+        let id = now.id
+        let in_flow = vb_in_flow(d, now)
+        let bs = now.bindings.clone()
+        let ch = false
+
+        for s in 0u64..18u64 {
+            let t = scalars[s]
+            if (t == VB_X || t == VB_Y) && in_flow { continue }
+            let .One(vid) = vb_node_binding(d, now, t) else { continue }
+            let drop = false
+            if t == VB_W && bn.layout.sizing_w is .Fixed && !(now.layout.sizing_w is .Fixed) { drop = true }
+            else if t == VB_H && bn.layout.sizing_h is .Fixed && !(now.layout.sizing_h is .Fixed) { drop = true }
+            else if t == VB_GAP && !bn.layout.gap_auto && now.layout.gap_auto { drop = true }
+            else if (t == VB_W || t == VB_H) && bn.text is .Some(t0) && now.text is .Some(t1) && t0.auto_resize != t1.auto_resize
+                && ((t == VB_W && t1.auto_resize is .WidthAndHeight) || (t == VB_H && t1.auto_resize is .WidthAndHeight | .Height)) {
+                drop = true
+            } else if vb_scalar_val(bn, t) is .Some(v0) && vb_scalar_val(now, t) is .Some(v1) {
+                drop = vb_num_drifted(d, id, vid, v0, v1, t, now.layout.mode)
+            }
+            if drop {
+                let key = vb_prop(t)
+                bs.retain({ e => vb_norm_prop(e.prop) != key })
+                ch = true
+            }
+        }
+
+        // Padding: split wider bindings when only some sides drifted.
+        let (pt, pr, pb, pl) = vb_pad_vars(d, bs.view_of())
+        let dt = vb_num_drifted(d, id, pt, bn.layout.pad.top, now.layout.pad.top, VB_PAD_TOP, now.layout.mode)
+        let dr = vb_num_drifted(d, id, pr, bn.layout.pad.right, now.layout.pad.right, VB_PAD_RIGHT, now.layout.mode)
+        let db = vb_num_drifted(d, id, pb, bn.layout.pad.bottom, now.layout.pad.bottom, VB_PAD_BOTTOM, now.layout.mode)
+        let dl = vb_num_drifted(d, id, pl, bn.layout.pad.left, now.layout.pad.left, VB_PAD_LEFT, now.layout.mode)
+        if dt && dr && db && dl {
+            bs.retain({ e => !vb_is_pad_prop(vb_norm_prop(e.prop)) })
+            ch = true
+        } else {
+            if dt { vb_write_pad(d, mut bs, VB_PAD_TOP, geom.NodeId.none()); ch = true }
+            if dr { vb_write_pad(d, mut bs, VB_PAD_RIGHT, geom.NodeId.none()); ch = true }
+            if db { vb_write_pad(d, mut bs, VB_PAD_BOTTOM, geom.NodeId.none()); ch = true }
+            if dl { vb_write_pad(d, mut bs, VB_PAD_LEFT, geom.NodeId.none()); ch = true }
+        }
+
+        // Corner radius: split `radius` when only some corners drifted.
+        let (rtl, rtr, rbr, rbl) = vb_radius_vars(d, bs.view_of())
+        let dtl = vb_num_drifted(d, id, rtl, bn.radii.tl, now.radii.tl, VB_RADIUS_TL, now.layout.mode)
+        let dtr = vb_num_drifted(d, id, rtr, bn.radii.tr, now.radii.tr, VB_RADIUS_TR, now.layout.mode)
+        let dbr = vb_num_drifted(d, id, rbr, bn.radii.br, now.radii.br, VB_RADIUS_BR, now.layout.mode)
+        let dbl = vb_num_drifted(d, id, rbl, bn.radii.bl, now.radii.bl, VB_RADIUS_BL, now.layout.mode)
+        if dtl && dtr && dbr && dbl {
+            bs.retain({ e => !vb_is_radius_prop(vb_norm_prop(e.prop)) })
+            ch = true
+        } else {
+            if dtl { vb_write_radius(d, mut bs, VB_RADIUS_TL, geom.NodeId.none()); ch = true }
+            if dtr { vb_write_radius(d, mut bs, VB_RADIUS_TR, geom.NodeId.none()); ch = true }
+            if dbr { vb_write_radius(d, mut bs, VB_RADIUS_BR, geom.NodeId.none()); ch = true }
+            if dbl { vb_write_radius(d, mut bs, VB_RADIUS_BL, geom.NodeId.none()); ch = true }
+        }
+
+        // Non-numeric bindings: visibility, text content, font family.
+        if bn.visible != now.visible && vb_node_binding(d, now, VB_VISIBLE) is .One(vid) {
+            if d.resolve_var_raw(vid, id) is .Some(raw) {
+                let lo = std.text.ascii_lower_str(raw.trim())
+                let want = lo == "true" || lo == "1" || lo == "yes"
+                if now.visible != want {
+                    bs.retain({ e => vb_norm_prop(e.prop) != "visible" })
+                    ch = true
+                }
+            }
+        }
+        if bn.text is .Some(t0) && now.text is .Some(t1) {
+            if t0.content != t1.content && vb_node_binding(d, now, VB_TEXT) is .One(vid) {
+                if d.resolve_var_raw(vid, id) is .Some(raw) && t1.content != raw {
+                    bs.retain({ e => vb_norm_prop(e.prop) != "text" })
+                    ch = true
+                }
+            }
+            if t0.style.font_family != t1.style.font_family && vb_node_binding(d, now, VB_FONT_FAMILY) is .One(vid) {
+                if d.resolve_var_raw(vid, id) is .Some(raw) && !raw.trim().is_empty() && t1.style.font_family != raw {
+                    bs.retain({ e => vb_norm_prop(e.prop) != "font_family" })
+                    ch = true
+                }
+            }
+        }
+
+        if ch {
+            d.nodes[ni].bindings = move bs
+            d.nodes[ni].rev += 1u64
+            up_record_instance_override(mut d, id, "bindings", "1")
+        }
+    }
+}
+
+/// Detaches `x`/`y` bindings on a copied node for axes whose position changed and now differs
+/// from the variable's resolved value.
+pub fn vb_detach_moved_xy(mut d: doc.Doc, id: geom.NodeId, moved_x: bool, moved_y: bool) {
+    if d.variables.is_empty() || (!moved_x && !moved_y) { return }
+    let .Some(ni) = d.idx_of(id) else { return }
+    let n = d.nodes[ni].clone()
+    if n.deleted || n.bindings.is_empty() || vb_in_flow(d, n) { return }
+    let bs = n.bindings.clone()
+    let ch = false
+    if moved_x && vb_node_binding(d, n, VB_X) is .One(vx) && d.resolve_var_num(vx, id) is .Some(wx) && !geom.approx_eq(n.x, wx, 1.0e-4) {
+        bs.retain({ e => vb_norm_prop(e.prop) != "x" }); ch = true
+    }
+    if moved_y && vb_node_binding(d, n, VB_Y) is .One(vy) && d.resolve_var_num(vy, id) is .Some(wy) && !geom.approx_eq(n.y, wy, 1.0e-4) {
+        bs.retain({ e => vb_norm_prop(e.prop) != "y" }); ch = true
+    }
+    if ch {
+        d.nodes[ni].bindings = move bs
+        d.nodes[ni].rev += 1u64
+        up_record_instance_override(mut d, id, "bindings", "1")
+    }
+}
+
+/// Detaches `x`/`y` bindings on newly duplicated-and-moved nodes when their position differs.
+pub fn vb_detach_moved(mut d: doc.Doc, ids: [geom.NodeId]) {
+    if d.variables.is_empty() { return }
+    for i in 0u64..ids.len() { vb_detach_moved_xy(mut d, ids[i], true, true) }
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+test "var_bind: aliases, pad and radius splitting, sizing, locks, deleted vars, and drift detach" {
+    let a = App.new(1u64, doc.Doc.new("t-vb", "Test", 1u64))
+    let page = a.page_id
+    let cid = a.d.alloc_id()
+    a.d.collections.push(doc.VarCollection {
+        id: cid, name: "Space",
+        modes: [doc.VarMode { id: "m1", name: "Default" }],
+        default_mode: "m1",
+    })
+    let v8 = a.d.alloc_id()
+    let v16 = a.d.alloc_id()
+    let v_op = a.d.alloc_id()
+    a.d.variables.push(doc.Variable { id: v8, collection_id: cid, name: "s/8", kind: .Number, values: [doc.VarValue { mode_id: "m1", raw: "8" }] })
+    a.d.variables.push(doc.Variable { id: v16, collection_id: cid, name: "s/16", kind: .Number, values: [doc.VarValue { mode_id: "m1", raw: "16" }] })
+    a.d.variables.push(doc.Variable { id: v_op, collection_id: cid, name: "op/half", kind: .Number, values: [doc.VarValue { mode_id: "m1", raw: "0.5" }] })
+
+    let fr = doc.Node.new(a.d.alloc_id(), .Frame, "Card")
+    fr.w = 100.0
+    fr.h = 100.0
+    fr.layout.mode = .Vertical
+    fr.layout.sizing_w = .Hug
+    fr.bindings = [
+        doc.VarBinding { prop: "padding", var_id: v16 },
+        doc.VarBinding { prop: "corner_radius", var_id: v8 },
+        doc.VarBinding { prop: "item_spacing", var_id: v8 },
+        doc.VarBinding { prop: "x", var_id: v16 },
+    ]
+    let fid = a.d.add_node(page, move fr)
+    let _ = a.d.apply_variable_bindings()
+    let ni = a.d.idx_of(fid) ?? 0u64
+    a.selection = [fid]
+
+    // Aliases and wider bindings read cleanly.
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_GAP) == .One(v8)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_X) == .One(v16)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_LEFT) == .One(v16)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_RADIUS) == .One(v8)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_RADIUS_TR) == .One(v8)
+    assert vb_format_value(a.d, v_op, fid, VB_OPACITY) == "50%"
+
+    // Binding w on a Hug axis switches it to Fixed.
+    let reqs: Vec<SideReq> = []
+    assert vb_bind(mut a, VB_W, 0u32, v16, mut reqs)
+    assert a.d.nodes[ni].layout.sizing_w is .Fixed
+    assert geom.approx_eq(a.d.nodes[ni].w, 16.0, 1.0e-6)
+
+    // Locked layer and read-only mode reject edits while still showing bindings.
+    a.d.nodes[ni].locked = true
+    assert !vb_field_state(a, VB_W).can_edit
+    assert vb_field_state(a, VB_W).is_bound()
+    assert !vb_bind(mut a, VB_OPACITY, 0u32, v_op, mut reqs)
+    a.d.nodes[ni].locked = false
+    a.mode = .Dev
+    assert !vb_bind(mut a, VB_OPACITY, 0u32, v_op, mut reqs)
+    a.mode = .Design
+
+    // Detaching one padding side splits `padding` into the other three sides.
+    assert vb_detach(mut a, VB_PAD_LEFT, 0u32, mut reqs)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_LEFT) == .None
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_RIGHT) == .One(v16)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_TOP) == .One(v16)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_BOTTOM) == .One(v16)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_X) == .Mixed
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_PAD_Y) == .One(v16)
+    assert !vb_has_canon(a.d.nodes[ni].bindings.view_of(), "pad")
+    assert geom.approx_eq(a.d.nodes[ni].layout.pad.left, 16.0, 1.0e-6)
+
+    // Changing one corner splits `corner_radius` into four per-corner bindings.
+    assert vb_bind(mut a, VB_RADIUS_TL, 0u32, v16, mut reqs)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_RADIUS_TL) == .One(v16)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_RADIUS_TR) == .One(v8)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_RADIUS) == .Mixed
+    assert !vb_has_canon(a.d.nodes[ni].bindings.view_of(), "radius")
+
+    // Stale binding shows the layer's actual value in the chip tooltip without detaching.
+    a.d.nodes[ni].x = 333.0
+    assert vb_field_state(a, VB_X).tip == "s/16 · 333"
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_X) == .One(v16)
+    // Unchanged copy axis keeps a binding (even when stale); moved axis detaches.
+    vb_detach_moved_xy(mut a.d, fid, false, true)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_X) == .One(v16)
+    a.d.nodes[ni].x = 16.0
+
+    // Direct drift on x detaches x while keeping gap intact; switching w to Hug detaches w.
+    let before: Vec<doc.Node> = [a.d.nodes[ni].clone()]
+    a.d.nodes[ni].x = 42.0
+    a.d.nodes[ni].layout.sizing_w = .Hug
+    vb_detach_drifted(mut a.d, before.view_of())
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_X) == .None
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_W) == .None
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_GAP) == .One(v8)
+
+    // Moved copy detaches only the moved axis and only on the node passed in.
+    a.d.nodes[ni].bindings.push(doc.VarBinding { prop: "x", var_id: v16 })
+    a.d.nodes[ni].bindings.push(doc.VarBinding { prop: "y", var_id: v16 })
+    a.d.nodes[ni].x = 32.0
+    a.d.nodes[ni].y = 16.0
+    vb_detach_moved_xy(mut a.d, fid, true, true)
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_X) == .None
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_Y) == .One(v16)
+
+    // Deleting a variable leaves a plain field.
+    a.d.variables[0u64].deleted = true
+    assert vb_node_binding(a.d, a.d.nodes[ni], VB_GAP) == .None
+    assert !vb_field_state(a, VB_GAP).is_bound()
+}

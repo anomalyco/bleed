@@ -247,6 +247,9 @@ pub fn msg_agent_parity(m: Msg) -> AgentParity {
         .PickerShaderCodeApply => .Mapped("shader.set_code"),
         .PickerBindVar(_) => .Mapped("token.bind"),
         .PickerUnbindVar => .Mapped("token.unbind"),
+        .DetachVar(_) => .Mapped("token.unbind"),
+        .VarBindKeyDown => .UiChromeOnly,
+        .VarChipKeyDown(_) => .Mapped("token.unbind"),
         .OpenFontPicker => .UiChromeOnly,
         .SetFontSearch => .Mapped("fonts.search"),
         .FontSearchKeyDown => .UiChromeOnly,
@@ -1365,6 +1368,9 @@ priv fn ap_all_msg_samples() -> Vec<Msg> {
         .PickerShaderCodeApply,
         .PickerBindVar(nid),
         .PickerUnbindVar,
+        .DetachVar(0u32),
+        .VarBindKeyDown,
+        .VarChipKeyDown(0u32),
         .OpenFontPicker,
         .SetFontSearch,
         .FontSearchKeyDown,
@@ -2507,7 +2513,7 @@ test "editor.agent_parity every mapped Msg variant and all 39 W3.8 RPCs exist in
     assert missing.is_empty()
     let (mapped, ui_only, human_only) = parity_summary()
     assert mapped >= 280u32
-    assert mapped + ui_only + human_only == 1291u32
+    assert mapped + ui_only + human_only == 1294u32
     assert msg_agent_parity(.Dev(.Preset(.CopySyncOp(9u8)))) == .Mapped("catalog.edit_copy")
     assert msg_agent_parity(.Lib(.Dialog(.ConfirmRemove(LIB_CONF_ALBUM)))) == .Mapped("catalog.album")
     assert msg_agent_parity(.Lib(.Dialog(.ConfirmRemove(LIB_CONF_SMART)))) == .Mapped("catalog.smart_album")
